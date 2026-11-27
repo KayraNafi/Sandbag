@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { PublicUser, ReactionGroup } from './schemas';
 
 /** What you can answer a post or a reply with. Respect is the salute, the one the app started with. */
-export const REACTIONS = ['🫡', '💪', '🔥', '👏', '😂', '💀', '🍑', '🥒', '🐐', '🤡', '🏆', '🥵', '🥶', '🤤', '💦'] as const;
+export const REACTIONS = ['🫡', '💪', '🔥', '👏', '😂', '😢', '💀', '🍑', '🥒', '🐐', '🤡', '🏆', '🥵', '🥶', '🤤', '💦'] as const;
 export type Reaction = (typeof REACTIONS)[number];
 
 export const reactSchema = z.object({ emoji: z.enum(REACTIONS) });
