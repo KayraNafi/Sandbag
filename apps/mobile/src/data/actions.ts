@@ -44,6 +44,27 @@ export function addExerciseToDraft(draft: Draft, name: string): Draft {
   return { ...draft, entries: [...draft.entries, draftEntryFor(history(), exercise, newId)] };
 }
 
+/** Replaces an exercise in place during a workout, keeping its slot and superset link, and loading its own history. */
+export function swapExerciseInDraft(draft: Draft, id: string, name: string): Draft {
+  const trimmed = name.trim();
+  if (!trimmed) return draft;
+  const index = history();
+  return {
+    ...draft,
+    entries: draft.entries.map((entry) => {
+      if (entry.id !== id) return entry;
+      const exercise: SavedExercise = {
+        name: trimmed,
+        kind: 'strength',
+        sets: entry.sets,
+        reps: null,
+        ...(entry.supersetWithNext ? { supersetWithNext: true } : {}),
+      };
+      return draftEntryFor(index, exercise, () => entry.id);
+    }),
+  };
+}
+
 /** The sticker and line that show when a lift is ticked off. Null when there's nothing to say. */
 export function reactionTo(entry: DraftEntry, date: string): Sticker | null {
   const previous = entry.kind === 'strength' ? lastLogged(history(), entry.name, date)?.weight ?? null : null;
@@ -104,6 +125,18 @@ export function moveSaved(list: SavedWorkout[], index: number, direction: -1 | 1
   const { putSaved } = useData.getState();
   putSaved({ ...a, position: b.position });
   putSaved({ ...b, position: a.position });
+}
+
+export function reorderSaved(list: SavedWorkout[], from: number, to: number): void {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return;
+  const next = [...list];
+  const [moved] = next.splice(from, 1);
+  if (!moved) return;
+  next.splice(to, 0, moved);
+  const { putSaved } = useData.getState();
+  next.forEach((item, position) => {
+    if (item.position !== position) putSaved({ ...item, position });
+  });
 }
 
 /** Saves a new run or an edit of one. Validated here, as a workout is, so one bad value can't block every later sync. */

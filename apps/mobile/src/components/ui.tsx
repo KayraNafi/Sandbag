@@ -8,7 +8,8 @@ import { voice } from '@sandbag/shared';
 import { Icon, type IconName } from '@/components/icons';
 import { EASE_OUT, feel, NATIVE, prefersLessMotion } from '@/components/motion';
 import { toast } from '@/components/Toast';
-import { isOverMax, parseNumber } from '@/domain/format';
+import { refreshClock, useClockValue } from '@/domain/clock';
+import { agoLong, agoShort, isOverMax, parseNumber } from '@/domain/format';
 import { colors, fonts, radius, space } from '@/theme';
 
 /**
@@ -42,6 +43,7 @@ export function Screen({ children, onRefresh, footer, padTop = true }: {
   const keyboard = useKeyboardHeight(insets.bottom);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = onRefresh && (async () => {
+    refreshClock();
     setRefreshing(true);
     await onRefresh().catch(() => {});
     setRefreshing(false);
@@ -69,6 +71,11 @@ export const Heading = ({ style, children, ...props }: TextProps) => <Text acces
 export const Label = ({ style, children, ...props }: TextProps) => <Text style={[styles.label, style]} {...props}>{upper(children)}</Text>;
 export const Body = ({ style, ...props }: TextProps) => <Text style={[styles.body, style]} {...props} />;
 export const Muted = ({ style, ...props }: TextProps) => <Text style={[styles.muted, style]} {...props} />;
+
+/** Live relative time leaf, so only the text updates when "now" rolls over to "1m" or "10h". */
+export function Ago({ iso, long = false }: { iso: string; long?: boolean }) {
+  return useClockValue((now) => (long ? agoLong(iso, now) : agoShort(iso, now)));
+}
 
 export function Button({ title, variant = 'primary', busy, style, disabled, ...props }: PressableProps & {
   title: string;

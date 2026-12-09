@@ -109,7 +109,7 @@ describe('the catalog', () => {
 
   it('finds lifts by the start of each word, own names first', () => {
     const names = (query: string) => searchLifts(query).map((item) => item.name);
-    expect(names('calf')).toEqual(['Standing calf raise', 'Seated calf raise']);
+    expect(names('calf')).toEqual(['Standing calf raise', 'Seated calf raise', 'Leg press calf raise']);
     expect(names('lat pull')).toContain('Lat pulldown');
     expect(names('rope')[0]).toBe('Rope pushdown');
     expect(names('ohp')).toEqual(['Overhead press']);

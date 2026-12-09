@@ -1,12 +1,13 @@
-import { kmText, voice } from '@sandbag/shared';
+import { kmText, voice, type Run } from '@sandbag/shared';
 import { router } from 'expo-router';
 import { Fragment, useMemo, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { MusclesWorked } from '@/components/BodyMap';
+import { Icon } from '@/components/icons';
 import { CountUp, FadeIn, feel } from '@/components/motion';
 import { Button, Empty, Label, Muted, Screen, ShowMore, Title, useShowMore } from '@/components/ui';
 import { useData } from '@/data/store';
-import { formatDate, formatMonth, plural } from '@/domain/format';
+import { formatDate, formatMonth, num, plural } from '@/domain/format';
 import { activeLogged, volumeOf } from '@/domain/history';
 import { activeRuns, runSummary, runTitle, timeline } from '@/domain/runs';
 import { colors, fonts, radius, space } from '@/theme';
@@ -41,6 +42,38 @@ function SessionRow({ date, title, detail, delay, onPress, right }: { date: stri
         {right}
       </Pressable>
     </FadeIn>
+  );
+}
+
+/** Distance thresholds (km) for the 5 ascending stride bars, paired with BodyMap's volt heat ramp. */
+const RUN_STEPS = [0.5, 2, 3.5, 5, 8] as const;
+const RUN_BAR_HEIGHTS = [8, 11, 14, 17, 20] as const;
+const RUN_SHADES = ['#7d9232', '#98b636', '#b9e628', '#c8f232', '#d4ff3a'] as const;
+
+/** Right-side mark for runs and walks: distance readout + ascending skewed stride bars that heat up with distance. */
+function RunMark({ run }: { run: Pick<Run, 'activity' | 'distanceKm'> }) {
+  const lit = Math.max(1, RUN_STEPS.filter((km) => run.distanceKm >= km).length);
+  const tint = RUN_SHADES[lit - 1]!;
+  return (
+    <View style={[styles.runMark, lit === RUN_STEPS.length && styles.runMarkMax]}>
+      <View style={styles.runTop}>
+        <Icon name={run.activity === 'run' ? 'run' : 'walk'} size={18} color={tint} />
+        <Text style={[styles.runNum, { color: tint }]}>{num(run.distanceKm)}</Text>
+        <Text style={styles.runUnit}>KM</Text>
+      </View>
+      <View style={styles.runBars}>
+        {RUN_BAR_HEIGHTS.map((height, index) => (
+          <View
+            key={index}
+            style={[
+              styles.runBar,
+              { height },
+              index < lit ? { backgroundColor: RUN_SHADES[index] } : styles.runBarOff,
+            ]}
+          />
+        ))}
+      </View>
+    </View>
   );
 }
 
@@ -100,7 +133,14 @@ export default function History() {
           return (
             <Fragment key={`run-${item.run.id}`}>
               {newMonth ? <MonthHeading month={month} iso={date.slice(0, 7)} /> : null}
-              <SessionRow date={date} title={runTitle(item.run)} detail={runSummary(item.run)} delay={delay} onPress={() => router.push(`/run/${item.run.id}`)} />
+              <SessionRow
+                date={date}
+                title={runTitle(item.run)}
+                detail={runSummary(item.run)}
+                delay={delay}
+                onPress={() => router.push(`/run/${item.run.id}`)}
+                right={<RunMark run={item.run} />}
+              />
             </Fragment>
           );
         }
@@ -140,4 +180,12 @@ const styles = StyleSheet.create({
   monthShort: { fontFamily: fonts.label, fontSize: 11, letterSpacing: 1, color: colors.ink3 },
   title: { fontFamily: fonts.display, fontSize: 20, lineHeight: 26, color: colors.ink },
   detail: { fontFamily: fonts.body, fontSize: 15, lineHeight: 19, color: colors.ink3 },
+  runMark: { width: 100, height: 64, paddingHorizontal: space.sm, paddingVertical: 6, borderRadius: radius.md, backgroundColor: colors.surface2, justifyContent: 'space-between', borderWidth: 1, borderColor: 'transparent' },
+  runMarkMax: { borderColor: colors.doneLine, backgroundColor: colors.doneBg },
+  runTop: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'center', gap: 4 },
+  runNum: { fontFamily: fonts.display, fontSize: 22, lineHeight: 24 },
+  runUnit: { fontFamily: fonts.label, fontSize: 10, letterSpacing: 1, color: colors.ink3 },
+  runBars: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: 4, height: 22 },
+  runBar: { width: 12, borderRadius: 2, transform: [{ skewX: '-18deg' }] },
+  runBarOff: { backgroundColor: colors.line, opacity: 0.55 },
 });

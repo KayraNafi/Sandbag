@@ -1,4 +1,4 @@
-import { MAX_SHIELDS, WEEKS_PER_SHIELD, type TrophyView } from '@sandbag/shared';
+import { addDays, MAX_SHIELDS, mondayOf, WEEKS_PER_SHIELD, type TrophyView } from '@sandbag/shared';
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -16,6 +16,7 @@ import { useData } from '@/data/store';
 import { useSyncStatus } from '@/data/sync';
 import { num, plural, signed } from '@/domain/format';
 import { activeLogged, buildHistory } from '@/domain/history';
+import { activeRuns } from '@/domain/runs';
 import { liftProgress } from '@/domain/progress';
 import { useWeek } from '@/domain/week';
 import { colors, fonts, space } from '@/theme';
@@ -67,16 +68,27 @@ function StreakHero({ current, best, shields, dates, today }: { current: number;
 export default function You() {
   const me = useSession((state) => state.me);
   const logged = useData((state) => state.logged);
+  const allRuns = useData((state) => state.runs);
   const pending = useData((state) => state.dirtyLogged.length + state.dirtySaved.length + state.dirtyRuns.length + state.outbox.length);
   const online = useSyncStatus((state) => state.online);
   const trophies = useQuery({ queryKey: ['trophies'], queryFn: api.trophies });
   const earned = trophies.data?.filter((trophy) => trophy.earnedAt);
   const workouts = useMemo(() => activeLogged(logged), [logged]);
+  const runs = useMemo(() => activeRuns(allRuns), [allRuns]);
   const index = useMemo(() => buildHistory(workouts), [workouts]);
   const progress = useMemo(() => liftProgress(index), [index]);
   const week = useWeek(workouts);
   const [section, setSection] = useState<Section>('lifts');
   const [openTrophy, setOpenTrophy] = useState<TrophyView | null>(null);
+
+  const thisMonday = mondayOf(week.today);
+  const hasThisWeek = workouts.some((w) => w.date >= thisMonday) || runs.some((r) => r.date >= thisMonday);
+  const shareWeek = hasThisWeek ? thisMonday : addDays(thisMonday, -7);
+  const thisMonth = week.today.slice(0, 7);
+  const hasThisMonth = workouts.some((w) => w.date.startsWith(thisMonth)) || runs.some((r) => r.date.startsWith(thisMonth));
+  const [y, m] = thisMonth.split('-').map(Number) as [number, number];
+  const prevMonthDate = new Date(y, m - 2, 1);
+  const shareMonth = hasThisMonth ? thisMonth : `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
 
   return (
     <Screen>
@@ -98,6 +110,11 @@ export default function You() {
       ) : null}
 
       <StreakHero current={week.streak.current} best={week.streak.best} shields={week.streak.shields} dates={week.dates} today={week.today} />
+
+      <Row>
+        <View style={styles.flex}><Button title="Share week" variant="ghost" onPress={() => router.push(`/card?week=${shareWeek}&look=calendar`)} /></View>
+        <View style={styles.flex}><Button title="Share month" variant="ghost" onPress={() => router.push(`/card?month=${shareMonth}&look=calendar`)} /></View>
+      </Row>
 
       <Segmented options={SECTIONS} value={section} onChange={setSection} />
 
@@ -121,11 +138,12 @@ export default function You() {
       ) : null}
 
       {section === 'weeks' ? (
-        <FadeIn key="weeks">
+        <FadeIn key="weeks" style={styles.panel}>
           <Card>
             <Muted>Goal: {plural(week.goal, 'day')} a week. {plural(workouts.length, 'workout')} logged.</Muted>
             <WeekGrid dates={week.dates} today={week.today} />
           </Card>
+          <Button title="Share weeks calendar" variant="ghost" onPress={() => router.push(`/card?week=${shareWeek}&look=calendar&only=calendar`)} />
         </FadeIn>
       ) : null}
 

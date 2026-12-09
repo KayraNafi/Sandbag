@@ -1,6 +1,6 @@
-import type { Entry, LoggedWorkout, Run } from '@sandbag/shared';
+import type { Entry, LoggedWorkout, PostView, Run } from '@sandbag/shared';
 import { describe, expect, it } from 'vitest';
-import { runCard, streakOn, workoutCard, wrappedCard } from './card';
+import { postCardData, runCard, streakOn, weekCard, workoutCard, wrappedCard } from './card';
 import { buildHistory } from './history';
 
 const entry = (name: string, weight: number | null, extra: Partial<Entry> = {}): Entry => ({
@@ -81,5 +81,56 @@ describe('a month’s wrapped', () => {
   it('lists the most-done lifts first with their best, and names what beat everything before the month', () => {
     expect(card.lines).toEqual([{ name: 'Bench press', value: '85 × 8 · 2×' }, { name: 'Squat', value: '100 × 8 · 1×' }]);
     expect(card.bests).toEqual(['Bench press']);
+  });
+});
+
+describe('session verdicts and Crew post cards', () => {
+  it('flags suspiciously low RPE as high sandbag risk and hides weights when requested', () => {
+    const post: PostView = {
+      id: 'p1',
+      kind: 'workout',
+      author: { id: 'u1', username: 'seif', displayName: 'Seif', avatar: 'shades' },
+      title: 'Push',
+      caption: 'Too easy.',
+      showWeights: false,
+      entries: [entry('Bench press', 80, { rpe: 5.5 })],
+      run: null,
+      cardLook: 'receipt',
+      createdAt: '2026-12-07T10:00:00.000Z',
+      reactions: [],
+      replyCount: 0,
+      callCount: 0,
+      liveCalls: 0,
+      saveCount: 0,
+      savedByMe: false,
+    };
+    const hidden = postCardData(post, true);
+    expect(hidden.headline).toEqual({ value: '3', label: 'SETS DONE' });
+    expect(hidden.lines).toEqual([{ name: 'Bench press', value: '3 × 8' }]);
+    expect(hidden.verdict?.stamp).toBe('SANDBAG RISK: HIGH');
+    expect(hidden.receiptExtras).toContainEqual({ label: 'WEIGHTS', value: 'CLASSIFIED' });
+  });
+
+  it('picks the heaviest lift by default when there is no new best or cleared call', () => {
+    const w = logged('Upper', '2026-12-07', [
+      entry('Lateral raise', 15, { reps: 15 }),
+      entry('Lat pulldown', 100, { reps: 6 }),
+      entry('Hammer curl', 22.5, { reps: 10 }),
+    ]);
+    const card = workoutCard(w, { index: new Map(), streak: 1 });
+    expect(card.featuredIndex).toBe(1);
+  });
+
+  it('builds a weekly summary card with goal progress and new bests', () => {
+    const all = [
+      logged('Old', '2026-11-25', [entry('Bench press', 80)]),
+      logged('Mon', '2026-11-30', [entry('Bench press', 85)]),
+      logged('Wed', '2026-12-02', [entry('Squat', 100)]),
+      logged('Fri', '2026-12-04', [entry('Bench press', 82.5)]),
+    ];
+    const card = weekCard('2026-11-30', all, [run('r1', '2026-12-01', { distanceKm: 5 })], { goals: 3 });
+    expect(card.bests).toEqual(['Bench press']);
+    expect(card.verdict?.stamp).toBe('WEEK CRUSHED');
+    expect(card.facts).toContainEqual({ value: '3', label: 'SESSIONS' });
   });
 });

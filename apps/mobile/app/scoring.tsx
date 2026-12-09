@@ -11,7 +11,7 @@ const SECTIONS: { title: string; note?: string; lines: string[] }[] = [
     note: 'Half your score, out of 100',
     lines: [
       'How much stronger you got on the lifts you did, using weight and reps.',
-      'Measured against your best of the four weeks before.',
+      'Measured against your typical week of the four before: the middle of each week’s best, so one odd week can’t move it.',
       'Small gains count for plenty. +25% is full marks.',
     ],
   },
@@ -20,6 +20,7 @@ const SECTIONS: { title: string; note?: string; lines: string[] }[] = [
     note: 'The other half, out of 100',
     lines: [
       'Days trained against your weekly goal, counted as at least 3.',
+      'Train 2+ days over your goal consistently and your target moves up to match your real pace.',
       'The week runs Monday to Sunday.',
       'Heavier friends get no head start.',
     ],
@@ -30,7 +31,6 @@ const SECTIONS: { title: string; note?: string; lines: string[] }[] = [
     lines: [
       'A streak of 2 weeks or more.',
       'Coming back after a missed week.',
-      'Training a day more than your goal.',
       '+2 for each lift past its best, up to 3.',
       `Every ${WEEKS_PER_SHIELD} weeks on target earns a shield that saves a streak from one missed week.`,
     ],

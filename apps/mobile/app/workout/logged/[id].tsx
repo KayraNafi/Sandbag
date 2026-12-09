@@ -34,8 +34,8 @@ export default function LoggedWorkoutScreen() {
       )}</SupersetList>
       <Row>
         <View style={styles.flex}><Button title="Edit" variant="ghost" onPress={() => void begin(() => startEdit(workout))} /></View>
-        <View style={styles.flex}><Button title="Share" variant="ghost" onPress={() => router.push(`/share?loggedId=${workout.id}`)} /></View>
-        <View style={styles.flex}><Button title="Card" variant="ghost" onPress={() => router.push(`/card?loggedId=${workout.id}`)} /></View>
+        <View style={styles.flex}><Button title="Post to Crew" variant="ghost" onPress={() => router.push(`/share?loggedId=${workout.id}`)} /></View>
+        <View style={styles.flex}><Button title="Share card" variant="ghost" onPress={() => router.push(`/card?loggedId=${workout.id}`)} /></View>
       </Row>
       <Button title="Delete session" variant="danger" onPress={() => {
         const undo = deleteLogged(workout);

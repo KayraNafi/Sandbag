@@ -7,8 +7,7 @@ import { api } from '@/api/client';
 import { Icon, type IconName } from '@/components/icons';
 import { FadeIn, feel, Pop } from '@/components/motion';
 import { toast } from '@/components/Toast';
-import { Button, Card, Empty, Label, Loading, Muted, Screen } from '@/components/ui';
-import { agoShort } from '@/domain/format';
+import { Ago, Button, Card, Empty, Label, Loading, Muted, Screen } from '@/components/ui';
 import { hrefFor } from '@/domain/routes';
 import { useWebPush } from '@/push/webPush';
 import { colors, fonts, space } from '@/theme';
@@ -28,6 +27,7 @@ const LOOK: Record<NotificationKind, { icon: IconName; color: string }> = {
   saved: { icon: 'share', color: colors.ink },
   nudge: { icon: 'bell', color: colors.warn },
   wrapped: { icon: 'crown', color: colors.volt },
+  goal: { icon: 'target', color: colors.warn },
 };
 
 /** Rows arrive one after another, but only the first few wait their turn. */
@@ -36,7 +36,7 @@ const delayFor = (index: number) => Math.min(index, 8) * STAGGER_MS;
 
 function Row({ item, index }: { item: NotificationView; index: number }) {
   const href = hrefFor(item.route);
-  const look = LOOK[item.kind];
+  const look = LOOK[item.kind] ?? { icon: 'bell', color: colors.ink };
   const open = href ? () => { feel.tap(); router.push(href); } : undefined;
   return (
     <FadeIn delay={delayFor(index)}>
@@ -44,7 +44,7 @@ function Row({ item, index }: { item: NotificationView; index: number }) {
         <View style={styles.row}>
           <Pop delay={120 + delayFor(index)}><Icon name={look.icon} color={look.color} size={26} /></Pop>
           <View style={styles.text}>
-            <Text style={styles.title}>{item.title} <Text style={styles.time}>{agoShort(item.createdAt)}</Text></Text>
+            <Text style={styles.title}>{item.title} <Text style={styles.time}><Ago iso={item.createdAt} /></Text></Text>
             <Muted>{item.body}</Muted>
           </View>
         </View>

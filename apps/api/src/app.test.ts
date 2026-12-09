@@ -449,6 +449,9 @@ describe('sandbag calls', () => {
     await sync(friend.token, 0, [logged('w2', [entry('Lat Pulldown', 88.5)], later())]);
     const [theCall] = (await call<CallView[]>('GET', '/calls', friend.token)).body;
     expect(theCall?.status).toBe('cleared');
+    expect(theCall?.settledBy).toBe('w2');
+    const targetNotes = (await call<NotificationView[]>('GET', '/notifications', friend.token)).body;
+    expect(targetNotes.map((note) => note.title)).toContain('Call cleared');
     const rows = (await call<RankingRow[]>('GET', '/rankings', founder.token)).body;
     expect(rows.find((row) => row.user.id === friend.user.id)?.wearingSandbag).toBe(false);
   });
@@ -456,6 +459,8 @@ describe('sandbag calls', () => {
   it('puts the sandbag on when the next session does not beat it', async () => {
     const { founder, friend } = await called();
     await sync(friend.token, 0, [logged('w2', [entry('Lat pulldown', 86)], later())]);
+    const targetNotes = (await call<NotificationView[]>('GET', '/notifications', friend.token)).body;
+    expect(targetNotes.map((note) => note.title)).toContain('Sandbag confirmed');
     const rows = (await call<RankingRow[]>('GET', '/rankings', founder.token)).body;
     expect(rows.find((row) => row.user.id === friend.user.id)?.wearingSandbag).toBe(true);
   });
@@ -607,6 +612,15 @@ describe('sandbag calls', () => {
     expect(await statusOf(friend.token)).toBe('failed');
   });
 
+  it('keeps the chosen card look on workout posts and exposes it in the feed', async () => {
+    const { founder, friend } = await crew();
+    const created = await post(friend.token, { cardLook: 'receipt' });
+    expect(created.status).toBe(201);
+    expect(created.body.cardLook).toBe('receipt');
+    const feed = (await call<PostView[]>('GET', '/feed', founder.token)).body;
+    expect(feed[0]?.cardLook).toBe('receipt');
+  });
+
   it('caps call points at 10 a week, either way', async () => {
     const { founder, friend } = await crew();
     const lifts = ['Squat', 'Bench', 'Row'];
@@ -744,6 +758,19 @@ describe('goals and time zones', () => {
     expect(changed.goalHistory).toEqual([{ from: '2000-01-03', goal: 4 }, { from: addDays(mondayOf(todayIso()), 7), goal: 2 }]);
     const [row] = (await call<RankingRow[]>('GET', '/rankings', founder.token)).body;
     expect(row?.target).toBe(4);
+  });
+
+  it('announces goal changes to the crew once you’ve trained, not before', async () => {
+    const founder = await register('founder', BOOTSTRAP);
+    const friend = await register('friend', founder.user.inviteCode);
+    await call<Me>('PATCH', '/me', friend.token, { weeklyTarget: 6 });
+    expect((await call<NotificationView[]>('GET', '/notifications', founder.token)).body.filter((note) => note.kind === 'goal')).toHaveLength(0);
+    await sync(friend.token, 0, [logged('w1', [entry('Row', 50)])]);
+    await call<Me>('PATCH', '/me', friend.token, { weeklyTarget: 3 });
+    const goalNotes = (await call<NotificationView[]>('GET', '/notifications', founder.token)).body.filter((note) => note.kind === 'goal');
+    expect(goalNotes).toHaveLength(1);
+    expect(goalNotes[0]?.title).toBe('Goal lowered');
+    expect(goalNotes[0]?.body).toContain('from 6 to 3');
   });
 
   it('stores a real time zone, and refuses a made-up one', async () => {

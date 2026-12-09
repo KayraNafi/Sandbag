@@ -1,6 +1,6 @@
 import type { Entry } from './schemas';
 import { exerciseKey } from './scoring';
-import { entryMax } from './strength';
+import { entryMax, estimatedMax, MAX_ESTIMATE_REPS } from './strength';
 import { DAY_MS } from './time';
 
 /**
@@ -56,16 +56,46 @@ export function liftIn(entries: Entry[], key: string): LiftResult | null {
   return best;
 }
 
+/** Whether a missed max is close enough that full effort (RPE >= 9) counts as an honest miss. */
+export function isCloseMiss(targetMax: number, max: number): boolean {
+  return max <= targetMax && max >= targetMax * (1 - HONEST_MARGIN);
+}
+
 /** Beat it and it's cleared. Just short at your limit, and you get the benefit of the doubt for now. */
 export function judgeCall(targetMax: number, lift: LiftResult): 'cleared' | 'failed' | 'watching' {
   if (lift.max > targetMax) return 'cleared';
-  const close = lift.max >= targetMax * (1 - HONEST_MARGIN);
-  return close && lift.rpe !== null && lift.rpe >= HONEST_RPE ? 'watching' : 'failed';
+  return isCloseMiss(targetMax, lift.max) && lift.rpe !== null && lift.rpe >= HONEST_RPE ? 'watching' : 'failed';
 }
 
 /** A watched miss followed by this much more was never a limit. */
 export function exposesSandbag(targetMax: number, lift: LiftResult): boolean {
   return lift.max >= targetMax * (1 + HONEST_MARGIN);
+}
+
+/** The estimated max to beat for a call's target set. */
+export function callTargetMax(targetWeight: number, targetReps: number | null): number {
+  return estimatedMax(targetWeight, targetReps);
+}
+
+/** Smallest integer rep count (up to the estimate cap) at this weight that beats `targetMax`, or null if unreachable. */
+export function repsToBeat(weight: number, targetMax: number): number | null {
+  if (!(weight > 0)) return null;
+  for (let reps = 1; reps <= MAX_ESTIMATE_REPS; reps += 1) {
+    if (estimatedMax(weight, reps) > targetMax) return reps;
+  }
+  return null;
+}
+
+/** Smallest plate-step weight at these reps that beats `targetMax`. */
+export function weightToBeatCall(reps: number | null, jump: number, targetMax: number): number {
+  const step = jump > 0 ? jump : 2.5;
+  const counted = Math.min(Math.max(reps ?? 1, 1), MAX_ESTIMATE_REPS);
+  const exact = targetMax / (1 + (counted - 1) / 30);
+  let candidate = Math.round(Math.floor(exact / step) * step * 100) / 100;
+  while (!(candidate > 0) || estimatedMax(candidate, reps) <= targetMax) {
+    candidate = Math.round((candidate + step) * 100) / 100;
+  }
+  return candidate;
 }
 
 /** Someone's call points over a period, each Monday-to-Sunday week capped either way. */

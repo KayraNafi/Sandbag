@@ -1,6 +1,6 @@
 import { REACTIONS, withMyReaction, type Reaction, type ReactionGroup } from '@sandbag/shared';
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSession } from '@/auth/session';
 import { isolate } from '@/domain/format';
@@ -23,7 +23,7 @@ export function useReacting(groups: ReactionGroup[], send: (emoji: Reaction | nu
 }
 
 /** The emoji people answered with and how many, plus a button to add yours. With `who`, the names under them. */
-export function Reactions({ groups, onReact, who = false }: { groups: ReactionGroup[]; onReact: (emoji: Reaction | null) => void; who?: boolean }) {
+export function Reactions({ groups, onReact, who = false, right }: { groups: ReactionGroup[]; onReact: (emoji: Reaction | null) => void; who?: boolean; right?: ReactNode }) {
   const [picking, setPicking] = useState(false);
   const [fire, setFire] = useState(0);
   const mine = groups.find((group) => group.byMe)?.emoji;
@@ -62,6 +62,7 @@ export function Reactions({ groups, onReact, who = false }: { groups: ReactionGr
           <Text style={[styles.count, picking && styles.countOn]}>{groups.length ? '＋' : 'React'}</Text>
         </Pressable>
         <Burst fire={fire} spread={0.45} />
+        {right ? <View style={styles.right}>{right}</View> : null}
       </View>
       {picking ? (
         <View style={styles.picker}>
@@ -84,6 +85,7 @@ export function Reactions({ groups, onReact, who = false }: { groups: ReactionGr
 const styles = StyleSheet.create({
   wrap: { gap: space.sm },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.xs },
+  right: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: space.md },
   chip: { minHeight: 36, minWidth: 44, paddingHorizontal: space.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs, borderRadius: 18, backgroundColor: colors.surface2, borderWidth: 1, borderColor: colors.line },
   chipOn: { backgroundColor: colors.volt, borderColor: colors.volt },
   emoji: { fontSize: 16 },

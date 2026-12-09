@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Entry } from './schemas';
-import { allTimeScore, beatABest, changeGoal, goalIn, nextInviteGoal, periodStats, streakBonus, weekBonuses, weekScore, weekStreak, type GoalChange, type ScoringWorkout, type Training } from './scoring';
+import { allTimeScore, beatABest, changeGoal, effectiveGoal, goalIn, nextInviteGoal, periodStats, streakBonus, weekBonuses, weekScore, weekStreak, type GoalChange, type ScoringWorkout, type Training } from './scoring';
 
 /** Gym sessions and no runs. */
 const lifting = (workouts: ScoringWorkout[]): Training => ({ workouts, runs: [] });
@@ -17,9 +17,21 @@ describe('periodStats', () => {
   const history = (name: string, weight: number) => ['2026-10-06', '2026-10-13', '2026-10-20'].map((date) => session(date, [lift(name, weight)]));
   const progressOf = (workouts: ScoringWorkout[]) => periodStats(workouts, 'week', 3, TODAY).progress;
 
-  it('compares your best this week with your best of the four weeks before', () => {
-    const tanked = [session('2026-10-13', [lift('Bench', 100)]), session('2026-10-16', [lift('Bench', 100)]), session('2026-10-20', [lift('Bench', 80)])];
+  it('compares your best this week with your typical week of the four before', () => {
+    // Each week's best counts once, however many sessions it held, and the middle one is the number to beat.
+    const weeks = [session('2026-10-06', [lift('Bench', 100)]), session('2026-10-13', [lift('Bench', 90)]), session('2026-10-16', [lift('Bench', 110)]), session('2026-10-20', [lift('Bench', 120)])];
+    expect(progressOf([...weeks, session('2026-10-27', [lift('Bench', 115)])])).toBe(4.5);
+  });
+
+  it('doesn’t let one tanked or mistyped week set up an easy gain', () => {
+    const tanked = [...history('Bench', 100).slice(0, 2), session('2026-10-20', [lift('Bench', 60)])];
     expect(progressOf([...tanked, session('2026-10-27', [lift('Bench', 105)])])).toBe(5);
+  });
+
+  it('doesn’t mark down a lift trained once a week for missing its single best week', () => {
+    // Steady with ordinary swings, as on a split: up on the usual week, though under the best one.
+    const weeks = [100, 105, 103].map((weight, week) => session(['2026-10-06', '2026-10-13', '2026-10-20'][week]!, [lift('Leg press', weight)]));
+    expect(progressOf([...weeks, session('2026-10-27', [lift('Leg press', 104)])])).toBe(1);
   });
 
   it('counts your best session, so a light day costs nothing', () => {
@@ -189,6 +201,52 @@ describe('changeGoal', () => {
   });
 });
 
+describe('effectiveGoal', () => {
+  const week = (monday: string, count: number) => Array.from({ length: count }, (_, day) => {
+    const date = new Date(`${monday}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + day);
+    return date.toISOString().slice(0, 10);
+  });
+
+  it('keeps the stated goal when someone genuinely switches from a 6-day split to 3 days', () => {
+    const goals: GoalChange[] = [{ from: '2000-01-03', goal: 6 }, { from: '2026-11-30', goal: 3 }];
+    const dates = [
+      ...week('2026-11-02', 6), ...week('2026-11-09', 6), ...week('2026-11-16', 6), ...week('2026-11-23', 6),
+      ...week('2026-11-30', 3), ...week('2026-12-07', 3),
+    ];
+    expect(effectiveGoal(goals, dates, '2026-12-02')).toBe(3);
+    expect(effectiveGoal(goals, dates, '2026-12-09')).toBe(3);
+    expect(effectiveGoal(goals, dates, '2026-12-16')).toBe(3);
+  });
+
+  it('reverts to the previous goal when someone drops 6 -> 3 but keeps training 5-6 days', () => {
+    const goals: GoalChange[] = [{ from: '2000-01-03', goal: 6 }, { from: '2026-11-30', goal: 3 }];
+    const dates = [
+      ...week('2026-11-23', 6),
+      ...week('2026-11-30', 5),
+      ...week('2026-12-07', 2),
+    ];
+    // Week 1 after dropping (Nov 30): trained 5 days (>= 3 + 2), so scored against 6.
+    expect(effectiveGoal(goals, dates, '2026-12-06')).toBe(6);
+    // Week 2 (Dec 7): previous week under the lowered goal was 5 days, so stays 6.
+    expect(effectiveGoal(goals, dates, '2026-12-09')).toBe(6);
+    // Once they actually complete a week at their new split (3 days), week 3 drops to 3.
+    expect(effectiveGoal(goals, [...dates, '2026-12-09'], '2026-12-16')).toBe(3);
+  });
+
+  it('leaves an honest 3-day lifter with occasional 4-day weeks untouched', () => {
+    const dates = [
+      ...week('2026-11-02', 3), ...week('2026-11-09', 3), ...week('2026-11-16', 4), ...week('2026-11-23', 4), ...week('2026-11-30', 3),
+    ];
+    expect(effectiveGoal(3, dates, '2026-12-09')).toBe(3);
+  });
+
+  it('catches someone who never changed the default 3 while training 6 days', () => {
+    const dates = [...week('2026-11-02', 6), ...week('2026-11-09', 6)];
+    expect(effectiveGoal(3, dates, '2026-11-18')).toBe(6);
+  });
+});
+
 describe('weekBonuses', () => {
   const lift = (weight: number): Entry => ({ id: 'b', name: 'Bench', kind: 'strength', sets: 3, reps: 8, weight, perSide: false, rpe: null, minutes: null, note: '' });
   const trained = (dates: string[], weight = 50) => dates.map((date) => ({ date, entries: [lift(weight)] }));
@@ -223,11 +281,6 @@ describe('weekBonuses', () => {
     expect(weekBonuses(trained(week('2026-10-26', 3)), 3, TODAY).comeback).toBe(0);
   });
 
-  it('pays for more days than the goal', () => {
-    expect(weekBonuses(trained(week('2026-10-26', 4)), 3, TODAY).overGoal).toBe(2);
-    expect(weekBonuses(trained(week('2026-10-26', 3)), 3, TODAY).overGoal).toBe(0);
-  });
-
   it('pays for beating an all-time best with some history behind it', () => {
     const history = trained(['2026-10-13', '2026-10-20']);
     expect(weekBonuses([...history, ...trained(['2026-10-27'], 55)], 3, TODAY).newBests).toBe(2);
@@ -243,8 +296,8 @@ describe('weekBonuses', () => {
       .flatMap((monday) => week(monday, 4)));
     const threeLifts = (date: string, weight: number) => ({ date, entries: ['Bench', 'Squat', 'Row'].map((name) => ({ ...lift(weight), id: name, name })) });
     const history = long.map((workout) => threeLifts(workout.date, 50));
-    const bonuses = weekBonuses([...history, ...week('2026-10-26', 5).map((date) => threeLifts(date, 60))], 4, TODAY);
-    expect(bonuses.streak + bonuses.comeback + bonuses.overGoal + bonuses.newBests).toBeGreaterThan(15);
+    const bonuses = weekBonuses([...history, ...week('2026-10-26', 4).map((date) => threeLifts(date, 60))], 4, TODAY);
+    expect(bonuses.streak + bonuses.comeback + bonuses.newBests).toBe(15);
     expect(bonuses.total).toBe(15);
   });
 });

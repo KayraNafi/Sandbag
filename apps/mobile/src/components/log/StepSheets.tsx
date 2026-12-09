@@ -27,9 +27,10 @@ function JumpChips({ name }: { name: string }) {
 }
 
 /** Everything about one lift that isn't today's numbers. Opened from its name. */
-export function LiftSheet({ entry, onChange, onRemove, onClose }: {
+export function LiftSheet({ entry, onChange, onSwap, onRemove, onClose }: {
   entry: DraftEntry | undefined;
   onChange: (changes: Partial<DraftEntry>) => void;
+  onSwap: () => void;
   onRemove: () => void;
   onClose: () => void;
 }) {
@@ -45,6 +46,10 @@ export function LiftSheet({ entry, onChange, onRemove, onClose }: {
     <Sheet visible={Boolean(entry)} onClose={close} title={entry ? `${entry.name} setup` : ''} footer={<Button title="Done" onPress={close} />}>
       {entry ? (
         <>
+          <Button title="Swap this lift" variant="ghost" onPress={() => {
+            setMore(false);
+            onSwap();
+          }} />
           <Muted>Remembered for next time, so this only needs setting once.</Muted>
           {entry.kind === 'strength' ? (
             <>

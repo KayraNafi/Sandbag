@@ -6,7 +6,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { lockUser, type Db, type DbOrTx, type Tx } from '../db/client';
 import { apiKeys, authSessions, loggedWorkouts, posts, runs, savedWorkouts, users } from '../db/schema';
 import { conflict, HttpError, unauthorized } from '../errors';
-import { joinCrew } from './friends';
+import { friendIds, joinCrew } from './friends';
 import { notify } from './notifications';
 import { toRun } from './runs';
 
@@ -166,12 +166,26 @@ export function authRoutes(app: FastifyInstance, db: Db, config: { bootstrapInvi
     const user = await requireUser(db, request);
     const input = updateProfileSchema.parse(request.body);
     let goalHistory = user.goalHistory;
+    let trained = false;
     if (input.weeklyTarget !== undefined) {
-      const [trained] = await db.select({ id: loggedWorkouts.id }).from(loggedWorkouts).where(eq(loggedWorkouts.ownerId, user.id)).limit(1);
-      goalHistory = changeGoal(user, input.weeklyTarget, dateIn(input.timeZone ?? user.timeZone), Boolean(trained));
+      const [row] = await db.select({ id: loggedWorkouts.id }).from(loggedWorkouts).where(eq(loggedWorkouts.ownerId, user.id)).limit(1);
+      trained = Boolean(row);
+      goalHistory = changeGoal(user, input.weeklyTarget, dateIn(input.timeZone ?? user.timeZone), trained);
     }
     const [updated] = await db.update(users).set({ ...input, goalHistory }).where(eq(users.id, user.id)).returning();
     if (!updated) throw unauthorized();
+    if (trained && input.weeklyTarget !== undefined && input.weeklyTarget !== user.weeklyTarget) {
+      const lowered = input.weeklyTarget < user.weeklyTarget;
+      const message = {
+        kind: 'goal' as const,
+        title: lowered ? 'Goal lowered' : 'Goal raised',
+        body: lowered
+          ? voice.goalLowered(updated.displayName, user.weeklyTarget, input.weeklyTarget)
+          : voice.goalRaised(updated.displayName, user.weeklyTarget, input.weeklyTarget),
+        route: 'rankings',
+      };
+      for (const friendId of await friendIds(db, user.id)) await notify(db, friendId, message);
+    }
     return toMe(updated);
   });
 

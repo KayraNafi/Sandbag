@@ -1,13 +1,19 @@
 import { kmText, type RankingPeriod, type RankingRow, type RunningStats, type WeekBonuses } from '@sandbag/shared';
 import { useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useRef, useState, type ComponentRef } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api } from '@/api/client';
 import { useSession } from '@/auth/session';
 import { Avatar } from '@/components/Avatar';
+import { Icon } from '@/components/icons';
 import { CountUp, feel, GrowBar, GrowUp, Stamp } from '@/components/motion';
+import { NoPhotoAccess, shareImage } from '@/components/saveImage';
+import { ShareCard, START_PHOTO, START_PLACE, type PhotoOptions } from '@/components/ShareCard';
+import { Sheet } from '@/components/Sheet';
+import { toast } from '@/components/Toast';
 import { Button, Card, Empty, ListGroup, ListRow, Loading, Muted, Row, Screen, Segmented, Title } from '@/components/ui';
+import { rankingsCard } from '@/domain/card';
 import { plural, signed, signedPoints } from '@/domain/format';
 import { colors, fonts, radius, space } from '@/theme';
 
@@ -107,27 +113,66 @@ function runningText(running: RunningStats): string {
 
 /** What a week's bonus is made of, e.g. "streak +3, new bests +4". */
 function bonusText(bonuses: WeekBonuses): string {
-  const parts: [string, number][] = [['streak', bonuses.streak], ['comeback', bonuses.comeback], ['over goal', bonuses.overGoal], ['new bests', bonuses.newBests]];
+  const parts: [string, number][] = [['streak', bonuses.streak], ['comeback', bonuses.comeback], ['new bests', bonuses.newBests]];
   return parts.filter(([, points]) => points).map(([name, points]) => `${name} +${points}`).join(', ');
 }
+
+const DEFAULT_PHOTO_OPTIONS: PhotoOptions = {
+  style: 'poster', featured: 0, showStamp: true, showBody: true, showAvatar: true, showTitle: true, showNote: true, customNote: '', darkScrim: false,
+};
 
 export default function Rankings() {
   const [period, setPeriod] = useState<RankingPeriod>('week');
   const [picked, setPicked] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const cardRef = useRef<ComponentRef<typeof View>>(null);
   const me = useSession((state) => state.me);
   const rankings = useQuery({ queryKey: ['rankings', period], queryFn: () => api.rankings(period) });
   const rows = rankings.data ?? [];
   const top = Math.max(1, rows[0]?.score ?? 1);
   const rest = rows.length >= 2 ? rows.slice(3) : rows;
-  const shown = rows.find((row) => row.user.id === (picked ?? me?.id));
+  const shown = picked ? rows.find((row) => row.user.id === picked) : undefined;
+  const cardData = useMemo(() => (rows.length ? rankingsCard(period, rows, me) : null), [period, rows, me]);
   const pick = (row: RankingRow) => {
     feel.tap();
     setPicked(row.user.id);
   };
+  const shareRankings = async () => {
+    if (!cardRef.current || !cardData || sharing) return;
+    feel.tap();
+    setSharing(true);
+    try {
+      const outcome = await shareImage(cardRef.current, `sandbag-rankings-${period}`);
+      if (outcome === 'saved' && Platform.OS !== 'web') toast('Saved to your photos.');
+      feel.win();
+    } catch (error) {
+      console.warn('Sharing rankings failed', error);
+      toast(error instanceof NoPhotoAccess
+        ? 'Sandbag can’t add to your photos. Allow it in Settings.'
+        : 'Couldn’t make the picture. A screenshot works just as well.');
+    }
+    setSharing(false);
+  };
 
   return (
-    <Screen onRefresh={() => rankings.refetch()}>
-      <Title>Rankings</Title>
+    <View style={styles.flex}>
+      <Screen onRefresh={() => rankings.refetch()}>
+        <Row style={styles.topRow}>
+          <Title>Rankings</Title>
+          {rows.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Share rankings"
+              disabled={sharing}
+              hitSlop={8}
+              onPress={() => void shareRankings()}
+              style={({ pressed }) => [styles.shareBtn, pressed && styles.pressed]}
+            >
+              {sharing ? <ActivityIndicator size="small" color={colors.volt} /> : <Icon name="share" size={18} color={colors.volt} />}
+              <Text style={styles.shareText}>Share</Text>
+            </Pressable>
+          ) : null}
+        </Row>
       <Segmented options={PERIODS} value={period} onChange={setPeriod} />
       {rankings.isPending ? <Loading /> : null}
       {rankings.isError ? <Muted>Can’t load rankings right now.</Muted> : null}
@@ -147,7 +192,6 @@ export default function Rankings() {
           <CountUp value={row.score} delay={120 + index * 70} style={[styles.score, row.user.id === me?.id && styles.scoreMine]} />
         </Pressable>
       ))}
-      {shown ? <Breakdown row={shown} period={period} /> : null}
       {rankings.isSuccess && rows.length < 2 ? (
         <>
           <Empty title="You’re winning" body="Out of one. Add someone before this gets sad." />
@@ -159,12 +203,40 @@ export default function Rankings() {
         <ListRow icon="target" title="How points work" onPress={() => router.push('/scoring')} />
         <ListRow icon="bag" title="What’s sandbagging?" onPress={() => router.push('/about')} />
       </ListGroup>
-    </Screen>
+      <Sheet
+        visible={Boolean(shown)}
+        onClose={() => setPicked(null)}
+        title={shown ? `#${shown.rank} · ${shown.user.displayName}` : undefined}
+      >
+        {shown ? <Breakdown row={shown} period={period} /> : null}
+      </Sheet>
+      </Screen>
+      {cardData ? (
+        <View pointerEvents="none" style={styles.offscreen}>
+          <ShareCard
+            ref={cardRef}
+            look="podium"
+            data={cardData}
+            seed={`rank-${period}`}
+            photo={null}
+            photoTransform={START_PHOTO}
+            photoOptions={DEFAULT_PHOTO_OPTIONS}
+            place={START_PLACE}
+            onPickPhoto={() => {}}
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  topRow: { justifyContent: 'space-between' },
+  shareBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.md, paddingVertical: 8, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
+  shareText: { fontFamily: fonts.label, fontSize: 14, letterSpacing: 0.5, color: colors.volt },
+  pressed: { opacity: 0.75 },
+  offscreen: { position: 'absolute', top: 0, left: -10000 },
   chaseTop: { alignItems: 'flex-end', gap: space.sm },
   chaseNumber: { fontFamily: fonts.display, fontSize: 56, lineHeight: 60, color: colors.volt },
   chaseText: { flex: 1, fontFamily: fonts.label, fontSize: 15, letterSpacing: 1, color: colors.ink, marginBottom: space.sm },

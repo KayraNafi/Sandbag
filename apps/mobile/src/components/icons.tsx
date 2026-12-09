@@ -27,6 +27,9 @@ const PATHS = {
   logout: 'M10 4H5v16h5M15 8l4 4-4 4M19 12H9',
   unfriend: 'M16 21v-1.5a4.5 4.5 0 0 0-4.5-4.5h-5A4.5 4.5 0 0 0 2 19.5V21M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 11h6',
   trash: 'M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13',
+  run: 'M15 3.7a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6M7 11l3-2 4 1 3-2M13 10l-2 5 4 2 1 4M11 15l-3 2-3 2',
+  walk: 'M13 3.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6M8 13l3-3 3 1 3 3M12 10l-1 5 3 3 1 4M11 15l-2 4-1 3',
+  swap: 'M7 16l-4-4 4-4M3 12h18M17 8l4 4-4 4',
 } as const;
 
 export type IconName = keyof typeof PATHS;

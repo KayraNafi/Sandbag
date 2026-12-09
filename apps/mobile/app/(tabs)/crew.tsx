@@ -1,6 +1,7 @@
 import { voice, type PostView, type PublicUser } from '@sandbag/shared';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { api, ApiError, errorText } from '@/api/client';
 import { Avatar } from '@/components/Avatar';
@@ -10,6 +11,7 @@ import { feel, Pop } from '@/components/motion';
 import { PostCard } from '@/components/PostCard';
 import { toast } from '@/components/Toast';
 import { Button, Empty, Loading, Muted, Screen, Title } from '@/components/ui';
+import { refreshClock, useToday } from '@/domain/clock';
 import { toIsoDate, today } from '@/domain/format';
 import { colors, fonts, space } from '@/theme';
 
@@ -40,7 +42,7 @@ async function nudge(friend: PublicUser) {
 
 /** Everyone in your crew, lit up if they posted a workout today. Lit opens it, dark offers a nudge. */
 function TodayRow({ friends, posts }: { friends: PublicUser[]; posts: PostView[] }) {
-  const day = today();
+  const day = useToday();
   // The feed is newest first, so this keeps each person's latest workout from today.
   const latest = new Map<string, PostView>();
   for (const post of posts) {
@@ -85,6 +87,9 @@ function TodayRow({ friends, posts }: { friends: PublicUser[]; posts: PostView[]
 }
 
 export default function Crew() {
+  useFocusEffect(useCallback(() => {
+    refreshClock();
+  }, []));
   const feed = useInfiniteQuery({
     queryKey: ['feed'],
     queryFn: ({ pageParam }) => api.feed(pageParam),

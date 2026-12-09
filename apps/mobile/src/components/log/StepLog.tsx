@@ -1,4 +1,4 @@
-import { estimatedMax, exerciseKey, findLift, MAX_WEIGHT, supersetGroups, voice } from '@sandbag/shared';
+import { findLift, HONEST_MARGIN, HONEST_RPE, MAX_WEIGHT, supersetGroups, voice } from '@sandbag/shared';
 import { useQuery } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -6,6 +6,7 @@ import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } fr
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '@/api/client';
 import { useSession } from '@/auth/session';
+import { confirm } from '@/components/confirm';
 import { EffortSlider } from '@/components/EffortSlider';
 import { HoldButton } from '@/components/HoldButton';
 import { Icon } from '@/components/icons';
@@ -18,12 +19,13 @@ import { Button, Muted, Row, useKeyboardHeight } from '@/components/ui';
 import { reactionTo } from '@/data/actions';
 import { jumpFor, usePrefs } from '@/data/prefs';
 import { useData } from '@/data/store';
-import { agoText, nudge, num, plural, round2, summary } from '@/domain/format';
+import { callForLift, callTargetLabel, evaluateEntryCall, liveCallsOnMe, setCallHint, type EntryCallState } from '@/domain/calls';
+import { agoText, daysLeft, isolate, num, plural, round2, summary } from '@/domain/format';
 import { activeLogged, bestSetBefore, buildHistory, lastLogged, lastSessionOf, volumeOf, weightToBeat, type Draft, type DraftEntry } from '@/domain/history';
 import { afterSet, canMarkDrops, dropsOf, dropWeight, isFinished, setAt, setMax, tickedCount, ticksOf, toEntry, withDone, withDrop, withSetCount, withSetValue, withTick } from '@/domain/sets';
-import { colors, fonts, space } from '@/theme';
+import { colors, fonts, radius, space } from '@/theme';
 import { askForRestAlert, watchRest } from './restAlert';
-import { LiftTrack, RestRing, SessionClock, SetPips, useSecondsTo } from './StepParts';
+import { LiftTrack, RestRing, SessionClock, SetPips, useSecondsTo, type LiftCallBadge } from './StepParts';
 import { JumpSheet, LiftSheet, WarmupSheet, WorkoutSheet } from './StepSheets';
 import { useWorkout } from './workout';
 
@@ -67,22 +69,43 @@ export function StepLog({ draft }: { draft: Draft }) {
   const [viewSet, setViewSet] = useState<number | null>(null);
   const [setupId, setSetupId] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
+  const [swapEntry, setSwapEntry] = useState<DraftEntry | null>(null);
   const [jumpName, setJumpName] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   const [warmup, setWarmup] = useState<{ weight: number; jump: number } | null>(null);
   const [restEnd, setRestEnd] = useState<number | null>(null);
   const [restTotal, setRestTotal] = useState(REST_SECONDS);
   const [beatBest, setBeatBest] = useState(false);
+  const [beatCall, setBeatCall] = useState<string | null>(null);
   const [fire, setFire] = useState(0);
   /** A set being taken to failure and dropped, and how many drops so far. */
   const [dropping, setDropping] = useState<{ id: string; set: number; drops: number } | null>(null);
   const rest = useSecondsTo(restEnd);
+
+  // Evaluate every live call on the user that matches a lift in today's workout.
+  const callStates = useMemo(() => {
+    const map = new Map<string, EntryCallState>();
+    for (const entry of draft.entries) {
+      const found = callForLift(calls.data, me?.id, entry.name);
+      if (found) map.set(entry.id, evaluateEntryCall(found, entry));
+    }
+    return map;
+  }, [draft.entries, calls.data, me?.id]);
+
+  const callBadges = useMemo(() => {
+    const out: Record<string, LiftCallBadge> = {};
+    for (const [id, state] of callStates) {
+      out[id] = state.call.status === 'watching' ? 'watching' : state.beaten ? 'beaten' : 'open';
+    }
+    return out;
+  }, [callStates]);
 
   useEffect(() => {
     if (restEnd !== null && rest <= 0) {
       feel.win();
       setRestEnd(null);
       setBeatBest(false);
+      setBeatCall(null);
     }
   }, [rest, restEnd]);
 
@@ -102,6 +125,7 @@ export function StepLog({ draft }: { draft: Draft }) {
   const stopResting = () => {
     setRestEnd(null);
     setBeatBest(false);
+    setBeatCall(null);
   };
   const goTo = (id: string | null) => {
     setOpenId(id);
@@ -143,16 +167,22 @@ export function StepLog({ draft }: { draft: Draft }) {
       return max === null ? [] : [max];
     });
     const isBest = best !== null && value !== null && value > best && value > Math.max(0, ...today);
-    if (isBest) feel.win();
+    const prevCall = callStates.get(entry.id);
+    const nextCall = prevCall ? evaluateEntryCall(prevCall.call, ticked) : null;
+    const justBeatCall = Boolean(prevCall && !prevCall.beaten && nextCall?.beaten);
+    if (isBest || justBeatCall) feel.win();
     setBeatBest(isBest);
+    setBeatCall(justBeatCall ? prevCall!.call.caller.displayName : null);
     // A joke gets no confetti.
     if (joke) {
       feel.warn();
       toast(voice.noWay(num(weight!), Date.now()));
     } else {
       setFire((shot) => shot + 1);
-      // Only the first set of a lift, or it stops being funny by the third.
-      if (first) {
+      if (justBeatCall) {
+        toast(`You just beat ${prevCall!.call.caller.displayName}’s call on ${entry.name}!`, null, '🔥');
+      } else if (first) {
+        // Only the first set of a lift, or it stops being funny by the third.
         if (weight && weight <= TINY_WEIGHT) toast(voice.tinyWeight(num(weight), Date.now()));
         else if (weight && reps && reps >= MANY_REPS) toast(voice.manyReps(reps, Date.now()));
       }
@@ -186,6 +216,26 @@ export function StepLog({ draft }: { draft: Draft }) {
     stopResting();
   };
 
+  const requestSwap = async (entry: DraftEntry) => {
+    feel.tap();
+    if (tickedCount(entry) > 0 || entry.done) {
+      const ok = await confirm('Swap this lift?', 'You already ticked sets on it. Swapping starts the new lift fresh.', 'Swap');
+      if (!ok) return;
+    }
+    setSetupId(null);
+    setSwapEntry(entry);
+  };
+
+  const applySwap = (name: string) => {
+    if (!swapEntry) return;
+    workout.swap(swapEntry.id, name);
+    setSwapEntry(null);
+    setViewSet(null);
+    setDropping(null);
+    stopResting();
+    toast(`Swapped to ${name}.`);
+  };
+
   // What's moved so far against last time, for something to look at while resting.
   const movedSoFar = volumeOf({ entries: draft.entries.filter((entry) => entry.done).map(toEntry) });
   const lastSession = lastSessionOf(all, draft);
@@ -209,12 +259,40 @@ export function StepLog({ draft }: { draft: Draft }) {
     }
 
     if (!focus) {
+      const summaries = [...callStates.entries()];
       return {
         body: (
           <FadeIn key="all-done" style={styles.center}>
             <Stamp delay={120} style={styles.stamp}><Text style={styles.stampText}>THAT'S ALL</Text></Stamp>
             <Text style={styles.allDone}>{plural(totals.done, 'set')} done.</Text>
             <Muted style={styles.middle}>{voice.allDone(totals.done)}</Muted>
+            {summaries.map(([entryId, state]) => {
+              const target = callTargetLabel(state.call);
+              const good = state.beaten || state.verdict === 'watching';
+              return (
+                <Pressable
+                  key={state.call.id}
+                  accessibilityRole="button"
+                  onPress={() => { feel.tap(); goTo(entryId); }}
+                  style={[styles.callCard, styles.callCardFull, state.beaten ? styles.callCardWon : styles.callCardWarn]}
+                >
+                  <Text style={[styles.callCardTag, state.beaten ? styles.callCardTagWon : styles.callCardTagWarn]}>
+                    {state.beaten
+                      ? `${state.call.caller.displayName.toUpperCase()}’S CALL BEATEN · +5 PTS`
+                      : state.verdict === 'watching'
+                        ? `HONEST MISS · WATCHING 14D`
+                        : state.call.status === 'watching'
+                          ? state.wouldExpose ? 'CAUGHT SANDBAGGING (-10 PTS)' : 'WATCHED CALL · HOLDING STEADY'
+                          : `SHORT OF ${state.call.caller.displayName.toUpperCase()}’S CALL (-5 PTS)`}
+                  </Text>
+                  <Muted>
+                    {state.call.exercise} (beat {target})
+                    {state.bestTicked ? ` · Your best: ${num(state.bestTicked.weight)} kg × ${state.bestTicked.reps ?? 1}` : ' · Not logged yet'}
+                    {!good && state.call.status === 'open' ? ' · Tap to add a set' : ''}
+                  </Muted>
+                </Pressable>
+              );
+            })}
           </FadeIn>
         ),
         action: draft.editing
@@ -227,6 +305,7 @@ export function StepLog({ draft }: { draft: Draft }) {
       return {
         body: (
           <FadeIn key="rest" style={styles.center}>
+            {beatCall ? <Stamp delay={90} style={styles.stamp}><Text style={styles.stampText}>CALL BEATEN</Text></Stamp> : null}
             {beatBest ? <Stamp delay={120} style={styles.stamp}><Text style={styles.stampText}>NEW BEST</Text></Stamp> : null}
             <RestRing seconds={rest} total={restTotal} />
             <Muted style={styles.middle}>{restTotal >= LONG_REST_SECONDS ? voice.longRest(totals.done) : voice.rest(totals.done)}</Muted>
@@ -272,10 +351,22 @@ export function StepLog({ draft }: { draft: Draft }) {
     const ago = last ? agoText(last.date) : '';
     const head = (
       <View style={styles.head}>
-        <Pressable accessibilityRole="button" accessibilityLabel={`${focus.name} setup`} onPress={() => { feel.tap(); setSetupId(focus.id); }} style={styles.nameRow}>
-          <Text style={styles.liftName}>{focus.name}</Text>
-          <Icon name="chevron" size={18} color={colors.ink3} />
-        </Pressable>
+        <Row style={styles.nameBar}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`${focus.name} setup`} onPress={() => { feel.tap(); setSetupId(focus.id); }} style={styles.nameRow}>
+            <Text style={styles.liftName}>{focus.name}</Text>
+            <Icon name="chevron" size={18} color={colors.ink3} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Swap ${focus.name}`}
+            hitSlop={8}
+            onPress={() => void requestSwap(focus)}
+            style={({ pressed }) => [styles.swapPill, pressed && styles.pressed]}
+          >
+            <Icon name="swap" size={14} color={colors.volt} />
+            <Text style={styles.swapPillText}>Swap</Text>
+          </Pressable>
+        </Row>
         <Muted numberOfLines={2}>{last ? `${ago[0]?.toUpperCase()}${ago.slice(1)}: ${summary({ ...last, rpe: null })}` : 'First time. Start light.'}</Muted>
         {focus.note ? <Muted numberOfLines={1}>{focus.note}</Muted> : null}
       </View>
@@ -320,22 +411,78 @@ export function StepLog({ draft }: { draft: Draft }) {
           workout.update(entry.id, { rpe });
         }} />
       );
+      const callReview = (entry: DraftEntry) => {
+        const state = callStates.get(entry.id);
+        if (!state) return null;
+        const target = callTargetLabel(state.call);
+        const bestText = state.bestTicked ? `${num(state.bestTicked.weight)} kg × ${state.bestTicked.reps ?? 1}` : null;
+        if (state.call.status === 'watching') {
+          return (
+            <View style={[styles.callCard, state.wouldExpose ? styles.callCardDanger : styles.callCardWarn]}>
+              <Text style={[styles.callCardTag, state.wouldExpose ? styles.callCardTagDanger : styles.callCardTagWarn]}>
+                {state.wouldExpose ? 'WARNING: +5% PAST WATCHED MISS (-10 PTS)' : `UNDER WATCH · ${daysLeft(state.call.deadlineAt!)}`}
+              </Text>
+              <Muted>
+                {state.wouldExpose
+                  ? `Your ${bestText} jumps ${HONEST_MARGIN * 100}% past ${target} and will count as caught sandbagging.`
+                  : `Your ${bestText ?? 'session'} stays under the +${HONEST_MARGIN * 100}% threshold.`}
+              </Muted>
+            </View>
+          );
+        }
+        if (state.beaten) {
+          return (
+            <View style={[styles.callCard, styles.callCardWon]}>
+              <Text style={[styles.callCardTag, styles.callCardTagWon]}>
+                {state.call.caller.displayName.toUpperCase()}’S CALL BEATEN · +5 PTS
+              </Text>
+              <Muted>Your best set ({bestText}) beat {target}.</Muted>
+            </View>
+          );
+        }
+        if (state.closeMiss) {
+          const honest = entry.rpe !== null && entry.rpe >= HONEST_RPE;
+          return (
+            <View style={[styles.callCard, honest ? styles.callCardWon : styles.callCardWarn]}>
+              <Text style={[styles.callCardTag, honest ? styles.callCardTagWon : styles.callCardTagWarn]}>
+                {honest ? 'HONEST MISS · WATCHING 14D (0 PTS)' : `JUST SHORT OF ${state.call.caller.displayName.toUpperCase()}’S CALL`}
+              </Text>
+              <Muted>
+                {honest
+                  ? `Your ${bestText} was within ${HONEST_MARGIN * 100}% of ${target} at RPE ${entry.rpe}. Hold steady for 14 days to clear it.`
+                  : `Your ${bestText} was within ${HONEST_MARGIN * 100}% of ${target}. Log RPE ${HONEST_RPE}+ below if that was your limit, or tap + to add a heavier set.`}
+              </Muted>
+            </View>
+          );
+        }
+        return (
+          <View style={[styles.callCard, styles.callCardWarn]}>
+            <Text style={[styles.callCardTag, styles.callCardTagWarn]}>
+              SHORT OF {state.call.caller.displayName.toUpperCase()}’S CALL (-5 PTS IF FINISHED)
+            </Text>
+            <Muted>Your best ({bestText ?? 'none'}) didn’t beat {target}. Tap + above to add a heavier set if you’ve got more left.</Muted>
+          </View>
+        );
+      };
       return {
         body: (
           <FadeIn key={`${focus.id}-effort`} style={styles.stage}>
             {asked.length > 1 ? null : head}
-            {asked.length > 1 && !beatBest ? null : (
+            {asked.length > 1 && !beatBest && !beatCall ? null : (
               <View style={styles.picture}>
+                {beatCall ? <Stamp delay={90} style={styles.stamp}><Text style={styles.stampText}>CALL BEATEN</Text></Stamp> : null}
                 {beatBest ? <Stamp delay={120} style={styles.stamp}><Text style={styles.stampText}>NEW BEST</Text></Stamp> : null}
               </View>
             )}
             {asked.length > 1 ? asked.map((entry) => (
               <View key={entry.id} style={styles.head}>
                 <Text style={styles.liftName}>{entry.name}</Text>
+                {callReview(entry)}
                 {effort(entry)}
               </View>
             )) : (
               <>
+                {callReview(focus)}
                 {pips}
                 {effort(focus)}
               </>
@@ -356,9 +503,11 @@ export function StepLog({ draft }: { draft: Draft }) {
     const joke = !done && reps !== 0 && Boolean(weight) && max === null;
     const beating = !done && reps !== 0 && best !== null && max !== null && max > best;
     const toBeat = !done && !beating && !joke && best !== null && weight ? weightToBeat(weight, reps, jump, best) : null;
-    // Someone called this lift: the number that matters today is theirs, not your best.
-    const called = !done && !joke ? calls.data?.find((call) => call.status === 'open' && call.target.id === me?.id && call.targetWeight !== null && exerciseKey(call.exercise) === exerciseKey(focus.name)) : undefined;
-    const clears = called && reps !== 0 && weight !== null && estimatedMax(weight, reps) > estimatedMax(called.targetWeight!, called.targetReps);
+    // Someone called this lift: keep the call visible across every set, and show exact math to beat it.
+    const focusCallState = callStates.get(focus.id);
+    const called = focusCallState?.call;
+    const callHint = called && !joke ? setCallHint(called, focus, weight, reps, jump) : null;
+    const activeOpenCall = called && called.status === 'open' && !focusCallState?.beaten;
     const kit = findLift(focus.name)?.kit;
     const drop = dropping && dropping.id === focus.id && dropping.set === set && !done ? dropping : null;
     // Past the smallest jump there's nothing lighter to suggest, only an opinion.
@@ -370,6 +519,33 @@ export function StepLog({ draft }: { draft: Draft }) {
       body: (
         <FadeIn key={`${focus.id}-${set}`} style={styles.stage}>
           {head}
+          {focusCallState ? (
+            <View style={[styles.callCard, focusCallState.beaten ? styles.callCardWon : focusCallState.wouldExpose || callHint?.wouldExpose ? styles.callCardDanger : styles.callCardWarn]}>
+              <Row style={styles.callCardTop}>
+                <Icon name="bag" size={16} color={focusCallState.beaten ? colors.volt : focusCallState.wouldExpose || callHint?.wouldExpose ? colors.danger : colors.warn} />
+                <Text style={[styles.callCardTag, focusCallState.beaten ? styles.callCardTagWon : focusCallState.wouldExpose || callHint?.wouldExpose ? styles.callCardTagDanger : styles.callCardTagWarn]}>
+                  {focusCallState.beaten
+                    ? `${focusCallState.call.caller.displayName.toUpperCase()}’S CALL BEATEN ✓`
+                    : focusCallState.call.status === 'watching'
+                      ? `WATCHED MISS · ${daysLeft(focusCallState.call.deadlineAt!)}`
+                      : `${focusCallState.call.caller.displayName.toUpperCase()} CALLED SANDBAG · BEAT ${callTargetLabel(focusCallState.call)?.toUpperCase()}`}
+                </Text>
+              </Row>
+              {focusCallState.beaten && focusCallState.beatenSet ? (
+                <Muted>
+                  Cleared on Set {focusCallState.beatenSet.set + 1} ({num(focusCallState.beatenSet.weight)} kg × {focusCallState.beatenSet.reps ?? 1} vs {callTargetLabel(focusCallState.call)}).
+                </Muted>
+              ) : focusCallState.call.status === 'watching' ? (
+                <Muted>
+                  {callHint?.wouldExpose
+                    ? `This set jumps ${HONEST_MARGIN * 100}%+ past ${callTargetLabel(focusCallState.call)} and will count as caught sandbagging.`
+                    : `“${isolate(focusCallState.call.line)}” Target was ${callTargetLabel(focusCallState.call)}.`}
+                </Muted>
+              ) : (
+                <Muted>“{isolate(focusCallState.call.line)}”</Muted>
+              )}
+            </View>
+          ) : null}
           {canWarmUp ? (
             <Pressable accessibilityRole="button" accessibilityLabel="See warm-up sets" onPress={() => { feel.tap(); setWarmup({ weight: weight!, jump }); }} style={styles.warmLink}>
               <Text style={styles.linkText}>Warm up first</Text>
@@ -402,25 +578,25 @@ export function StepLog({ draft }: { draft: Draft }) {
                 <Text style={[styles.targetText, styles.targetJoke]}>THAT’S A WORLD RECORD. TYPO?</Text>
               </Pressable>
             ) : null}
-            {!drop && called ? (
-              clears ? <Stamp key="cleared"><Text style={styles.targetStamp}>THAT BEATS THE CALL</Text></Stamp> : (
+            {!drop && !done && activeOpenCall && callHint ? (
+              callHint.beats ? <Stamp key="cleared"><Text style={styles.targetStamp}>THIS SET BEATS {called.caller.displayName.toUpperCase()}’S CALL</Text></Stamp> : (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`Called by ${called.caller.displayName}. Load ${num(called.targetWeight!)} kilos plus one jump.`}
+                  accessibilityLabel={`Called by ${called.caller.displayName}. Load ${num(callHint.suggestedWeight)} kilos${callHint.suggestedReps ? ` for ${callHint.suggestedReps} reps` : ''}.`}
                   onPress={() => {
                     feel.warn();
-                    const loaded = { ...focus, ...withSetValue(focus, set, 'weight', nudge(called.targetWeight!, jump), { onward: true }) };
-                    workout.update(focus.id, called.targetReps === null ? loaded : { ...loaded, ...withSetValue(loaded, set, 'reps', called.targetReps, { onward: true, fold: true }) });
+                    const loaded = { ...focus, ...withSetValue(focus, set, 'weight', callHint.suggestedWeight, { onward: true }) };
+                    workout.update(focus.id, callHint.suggestedReps === null ? loaded : { ...loaded, ...withSetValue(loaded, set, 'reps', callHint.suggestedReps, { onward: true, fold: true }) });
                   }}
                   style={styles.targetTry}
                 >
                   <Icon name="target" size={16} color={colors.warn} />
-                  <Text style={[styles.targetText, styles.targetCall]}>CALLED: BEAT {num(called.targetWeight!)} KG{called.targetReps ? ` × ${called.targetReps}` : ''}</Text>
+                  <Text style={[styles.targetText, styles.targetCall]}>{callHint.hint.toUpperCase()}</Text>
                 </Pressable>
               )
             ) : null}
-            {!drop && !called && beating ? <Stamp key="best"><Text style={styles.targetStamp}>THAT'S A NEW BEST</Text></Stamp> : null}
-            {!drop && !called && toBeat !== null ? (
+            {!drop && !activeOpenCall && beating ? <Stamp key="best"><Text style={styles.targetStamp}>THAT'S A NEW BEST</Text></Stamp> : null}
+            {!drop && !activeOpenCall && toBeat !== null ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Try ${num(toBeat)} kilos for a new best`}
@@ -478,6 +654,11 @@ export function StepLog({ draft }: { draft: Draft }) {
   };
 
   const { body, action } = stage();
+  const otherOpenCalls = [...callStates.entries()].filter(([id, state]) => id !== focus?.id && !state.beaten);
+  const missingOpenCalls = useMemo(() => {
+    const inWorkout = new Set([...callStates.values()].map((state) => state.call.id));
+    return liveCallsOnMe(calls.data, me?.id).filter((call) => call.status === 'open' && !inWorkout.has(call.id));
+  }, [calls.data, me?.id, callStates]);
 
   return (
     <View style={[styles.host, { paddingBottom: keyboard }]}>
@@ -499,18 +680,58 @@ export function StepLog({ draft }: { draft: Draft }) {
           <LiftTrack
             entries={draft.entries}
             focusId={focus?.id ?? null}
+            callBadges={callBadges}
             onPick={(id) => { feel.tap(); stopResting(); goTo(id); }}
             onAdd={() => setPicking(true)}
           />
+        ) : null}
+        {focus && !resting && (otherOpenCalls.length || missingOpenCalls.length) ? (
+          <View style={styles.otherCalls}>
+            {otherOpenCalls.map(([entryId, state]) => (
+              <Pressable
+                key={state.call.id}
+                accessibilityRole="button"
+                onPress={() => { feel.tap(); stopResting(); goTo(entryId); }}
+                style={styles.otherCallPill}
+              >
+                <Icon name="bag" size={14} color={colors.warn} />
+                <Text numberOfLines={1} style={styles.otherCallText}>
+                  {state.call.caller.displayName} called {state.call.exercise}: beat {callTargetLabel(state.call)}
+                </Text>
+                <Icon name="chevron" size={14} color={colors.warn} />
+              </Pressable>
+            ))}
+            {missingOpenCalls.map((call) => (
+              <Pressable
+                key={call.id}
+                accessibilityRole="button"
+                accessibilityLabel={`Add ${call.exercise} to answer ${call.caller.displayName}’s call`}
+                onPress={() => { feel.tap(); add(call.exercise); }}
+                style={styles.missingCallPill}
+              >
+                <Icon name="bag" size={14} color={colors.ink3} />
+                <Text numberOfLines={1} style={styles.missingCallText}>
+                  Open call: {call.caller.displayName} called {call.exercise} ({callTargetLabel(call)}) · + Add
+                </Text>
+              </Pressable>
+            ))}
+          </View>
         ) : null}
         {body}
       </ScrollView>
       {action ? <View style={[styles.action, { paddingBottom: keyboard ? space.md : insets.bottom + space.md }]}>{action}</View> : null}
 
-      <LiftPicker visible={picking} onClose={() => setPicking(false)} exclude={draft.entries.map((entry) => entry.name)} onPick={add} />
+      <LiftPicker
+        visible={picking || Boolean(swapEntry)}
+        replacing={swapEntry?.name}
+        onClose={() => { setPicking(false); setSwapEntry(null); }}
+        exclude={draft.entries.map((entry) => entry.name)}
+        onPick={(name) => (swapEntry ? applySwap(name) : add(name))}
+      />
       <LiftSheet
         entry={setupEntry}
         onChange={(changes) => setupEntry && workout.update(setupEntry.id, changes)}
+        onSwap={() => { if (setupEntry) void requestSwap(setupEntry); }}
         onRemove={() => {
           if (setupEntry) workout.remove(setupEntry.id);
           setSetupId(null);
@@ -533,7 +754,7 @@ export function StepLog({ draft }: { draft: Draft }) {
         onDiscard={() => { setMore(false); void workout.discard(); }}
         onClose={() => setMore(false)}
       />
-      <Burst fire={fire} big={beatBest} />
+      <Burst fire={fire} big={beatBest || Boolean(beatCall)} />
     </View>
   );
 }
@@ -549,14 +770,33 @@ const styles = StyleSheet.create({
   warmLink: { flexDirection: 'row', alignItems: 'center', gap: space.xs, alignSelf: 'flex-start', minHeight: 44 },
   stage: { flex: 1, gap: space.md },
   head: { gap: 2 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs, alignSelf: 'flex-start', maxWidth: '100%' },
+  nameBar: { alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
+  nameRow: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  swapPill: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: space.md, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },
+  swapPillText: { fontFamily: fonts.label, fontSize: 13, letterSpacing: 0.5, color: colors.volt },
+  pressed: { opacity: 0.75 },
   liftName: { flexShrink: 1, fontFamily: fonts.display, fontSize: 40, lineHeight: 44, color: colors.ink },
+  otherCalls: { gap: space.xs },
+  otherCallPill: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: radius.md, borderWidth: 1, borderColor: colors.warnLine, backgroundColor: colors.warnBg },
+  otherCallText: { flex: 1, fontFamily: fonts.bodyStrong, fontSize: 13, color: colors.warn },
+  missingCallPill: { flexDirection: 'row', alignItems: 'center', gap: space.xs, paddingHorizontal: space.md, paddingVertical: space.xs, borderRadius: radius.md, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.line, backgroundColor: colors.surface },
+  missingCallText: { flex: 1, fontFamily: fonts.body, fontSize: 12, color: colors.ink2 },
+  callCard: { gap: space.xs, padding: space.md, borderRadius: radius.md, borderWidth: 1 },
+  callCardFull: { alignSelf: 'stretch' },
+  callCardTop: { gap: space.xs },
+  callCardWarn: { borderColor: colors.warnLine, backgroundColor: colors.warnBg },
+  callCardWon: { borderColor: colors.doneLine, backgroundColor: colors.doneBg },
+  callCardDanger: { borderColor: colors.danger, backgroundColor: colors.warnBg },
+  callCardTag: { flex: 1, fontFamily: fonts.label, fontSize: 13, letterSpacing: 1 },
+  callCardTagWarn: { color: colors.warn },
+  callCardTagWon: { color: colors.volt },
+  callCardTagDanger: { color: colors.danger },
   picture: { flex: 1, minHeight: 88, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center' },
   dials: { flexDirection: 'row', gap: space.md },
   target: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  targetStamp: { paddingHorizontal: space.sm, fontFamily: fonts.display, fontSize: 24, lineHeight: 30, color: colors.volt },
+  targetStamp: { paddingHorizontal: space.sm, fontFamily: fonts.display, fontSize: 24, lineHeight: 30, color: colors.volt, textAlign: 'center' },
   targetTry: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 44, paddingHorizontal: space.md },
-  targetText: { fontFamily: fonts.label, fontSize: 15, letterSpacing: 1, color: colors.volt },
+  targetText: { flexShrink: 1, fontFamily: fonts.label, fontSize: 15, letterSpacing: 1, color: colors.volt, textAlign: 'center' },
   targetCall: { color: colors.warn },
   targetJoke: { color: colors.danger },
   race: { alignSelf: 'stretch', gap: space.xs, marginTop: space.sm },

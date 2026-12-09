@@ -108,6 +108,7 @@ export const CATALOG: readonly Lift[] = [
   lift('Hip adduction', 'machine', ['quads'], { aka: ['adductor machine', 'adduction machine'] }),
   lift('Standing calf raise', 'machine', ['calves'], { aka: ['calf raise'] }),
   lift('Seated calf raise', 'machine', ['calves']),
+  lift('Leg press calf raise', 'plate-loaded', ['calves'], { aka: ['calf press', 'leg press calf press'] }),
 
   lift('Crunch', 'bodyweight', ['abs']),
   lift('Ab crunch machine', 'machine', ['abs'], { aka: ['ab machine', 'lever seated abdominal crunch', 'seated ab crunch'] }),

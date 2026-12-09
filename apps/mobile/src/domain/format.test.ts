@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Entry } from '@sandbag/shared';
-import { backfillDates, clock, nudge, dayLabel, isOverMax, parseNumber, setsReps, summary } from './format';
+import { agoLong, agoShort, agoText, backfillDates, clock, daysLeft, nudge, dayLabel, isOverMax, parseNumber, setsReps, summary } from './format';
 
 describe('typed numbers', () => {
   it('reads decimals with either separator, and nothing from blanks', () => {
@@ -84,5 +84,30 @@ describe('dayLabel', () => {
     expect(dayLabel('2026-11-02', '2026-11-02')).toBe('Today');
     expect(dayLabel('2026-11-01', '2026-11-02')).toBe('Yesterday');
     expect(dayLabel('2026-10-26', '2026-11-02')).toContain('26 Oct');
+  });
+});
+
+describe('relative times', () => {
+  it('formats elapsed times against the provided wall clock', () => {
+    const start = '2026-12-08T00:00:00.000Z';
+    const base = Date.parse(start);
+    expect(agoShort(start, base + 10_000)).toBe('now');
+    expect(agoLong(start, base + 10_000)).toBe('just now');
+    expect(agoShort(start, base + 5 * 60_000)).toBe('5m');
+    expect(agoShort(start, base + 10 * 3_600_000)).toBe('10h');
+    expect(agoLong(start, base + 10 * 3_600_000)).toBe('10h ago');
+    expect(agoShort(start, base + 3 * 86_400_000)).toBe('3d');
+  });
+
+  it('formats calendar days relative to the given day', () => {
+    expect(agoText('2026-12-08', '2026-12-08')).toBe('today');
+    expect(agoText('2026-12-07', '2026-12-08')).toBe('yesterday');
+    expect(agoText('2026-12-05', '2026-12-08')).toBe('3 days ago');
+  });
+
+  it('formats days left relative to the given clock', () => {
+    const base = Date.parse('2026-12-08T00:00:00.000Z');
+    expect(daysLeft('2026-12-11T00:00:00.000Z', base)).toBe('3 days left');
+    expect(daysLeft('2026-12-08T12:00:00.000Z', base)).toBe('last day');
   });
 });

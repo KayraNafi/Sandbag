@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { confirm } from '@/components/confirm';
 import { feel } from '@/components/motion';
 import { toast } from '@/components/Toast';
-import { addExerciseToDraft, finishDraft } from '@/data/actions';
+import { addExerciseToDraft, finishDraft, swapExerciseInDraft } from '@/data/actions';
 import { useData } from '@/data/store';
 import { moveTo, type Draft, type DraftEntry } from '@/domain/history';
 import { leave } from '@/nav';
@@ -29,6 +29,10 @@ export function useWorkout(draft: Draft) {
       const next = addExerciseToDraft(draft, name);
       setDraft(next);
       return next.entries.at(-1)?.id ?? null;
+    },
+    swap: (id: string, name: string) => {
+      if (!name.trim()) return;
+      setDraft(swapExerciseInDraft(draft, id, name));
     },
     finish: () => {
       if (!entries.some((entry) => entry.done)) {

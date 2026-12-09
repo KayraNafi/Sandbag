@@ -1,5 +1,5 @@
 import {
-  addDays, allTimeScore, cappedCallPoints, dateIn, DAY_MS, goalIn, goalsOf, mondayOf, periodDays, periodStats, rankingPeriodSchema, trainedDates, voice,
+  addDays, allTimeScore, cappedCallPoints, dateIn, DAY_MS, effectiveGoal, goalsOf, mondayOf, periodDays, periodStats, rankingPeriodSchema, trainedDates, voice,
   runningStats, weekBonuses, weekStreak, type RankingPeriod, type RankingRow,
 } from '@sandbag/shared';
 import { and, eq, gt, inArray } from 'drizzle-orm';
@@ -48,11 +48,12 @@ export async function crewTable(db: DbOrTx, userId: string, period: RankingPerio
         .map((call) => ({ ...call, monday: mondayOf(call.day) })),
     };
     // Running has no goal, so only the gym makes a streak, and only the gym counts days trained.
-    const streak = weekStreak(trainedDates(all.workouts), goals, day);
+    const dates = trainedDates(all.workouts);
+    const streak = weekStreak(dates, goals, day);
     const shared = {
       user: toPublic(person),
       rank: 0,
-      target: goalIn(goals, day),
+      target: effectiveGoal(goals, dates, day),
       wearingSandbag: person.sandbagUntil !== null && person.sandbagUntil > now,
       streak: streak.current,
       shields: streak.shields,

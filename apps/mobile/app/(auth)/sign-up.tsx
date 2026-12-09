@@ -1,6 +1,6 @@
 import { registerSchema } from '@sandbag/shared';
-import { Link } from 'expo-router';
-import { useState } from 'react';
+import { Link, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { api, errorText } from '@/api/client';
 import { useSession } from '@/auth/session';
@@ -8,7 +8,11 @@ import { Button, Field, Muted, Screen, Title } from '@/components/ui';
 import { colors, fonts, space } from '@/theme';
 
 export default function SignUp() {
-  const [form, setForm] = useState({ inviteCode: '', displayName: '', username: '', password: '' });
+  const { code } = useLocalSearchParams<{ code?: string }>();
+  const [form, setForm] = useState({ inviteCode: code ?? '', displayName: '', username: '', password: '' });
+  useEffect(() => {
+    if (code) setForm((current) => (current.inviteCode ? current : { ...current, inviteCode: code }));
+  }, [code]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);

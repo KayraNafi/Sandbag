@@ -49,8 +49,16 @@ export function SessionClock({ startedAt }: { startedAt: number }) {
   return <Text style={styles.clock}>{clock(Math.max(0, Math.floor((now - startedAt) / 1000)))}</Text>;
 }
 
+export type LiftCallBadge = 'open' | 'beaten' | 'watching';
+
 /** The whole workout on one line: each lift is its name over its own progress. Tap one to go there. */
-export function LiftTrack({ entries, focusId, onPick, onAdd }: { entries: DraftEntry[]; focusId: string | null; onPick: (id: string) => void; onAdd: () => void }) {
+export function LiftTrack({ entries, focusId, callBadges, onPick, onAdd }: {
+  entries: DraftEntry[];
+  focusId: string | null;
+  callBadges?: Record<string, LiftCallBadge>;
+  onPick: (id: string) => void;
+  onAdd: () => void;
+}) {
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const crowded = entries.length > TRACK_FITS;
   const at = entries.findIndex((entry) => entry.id === focusId);
@@ -60,17 +68,28 @@ export function LiftTrack({ entries, focusId, onPick, onAdd }: { entries: DraftE
   const lift = (entry: DraftEntry) => {
     const on = entry.id === focusId;
     const finished = isFinished(entry);
+    const badge = callBadges?.[entry.id];
+    const barColor = badge === 'open' || badge === 'watching' ? colors.warn : colors.volt;
     return (
       <Pressable
         key={entry.id}
         accessibilityRole="button"
-        accessibilityLabel={`${entry.name}${finished ? ', done' : ''}`}
+        accessibilityLabel={`${entry.name}${badge ? `, ${badge === 'beaten' ? 'call beaten' : 'sandbag call'}` : ''}${finished ? ', done' : ''}`}
         accessibilityState={{ selected: on }}
         onPress={() => onPick(entry.id)}
         style={[styles.trackItem, crowded ? styles.trackItemFixed : styles.flex]}
       >
-        <GrowBar ratio={shareDone(entry)} color={colors.volt} height={6} />
-        <Text numberOfLines={1} style={[styles.trackName, on && styles.trackNameOn]}>{entry.name}</Text>
+        <GrowBar ratio={shareDone(entry)} color={barColor} height={6} />
+        <View style={styles.trackLabelRow}>
+          <Text numberOfLines={1} style={[styles.trackName, on && styles.trackNameOn]}>{entry.name}</Text>
+          {badge ? (
+            <View style={[styles.callPill, badge === 'beaten' && styles.callPillBeaten]}>
+              <Text style={[styles.callPillText, badge === 'beaten' && styles.callPillTextBeaten]}>
+                {badge === 'beaten' ? '✓' : badge === 'watching' ? 'WATCH' : 'CALL'}
+              </Text>
+            </View>
+          ) : null}
+        </View>
       </Pressable>
     );
   };
@@ -165,8 +184,13 @@ const styles = StyleSheet.create({
   trackPair: { flexDirection: 'row', gap: space.sm, paddingBottom: space.xs, borderBottomWidth: 2, borderColor: colors.volt },
   trackItem: { gap: space.xs, minHeight: 44, paddingTop: space.xs },
   trackItemFixed: { width: TRACK_ITEM },
-  trackName: { fontFamily: fonts.label, fontSize: 15, color: colors.ink3 },
+  trackLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  trackName: { flexShrink: 1, fontFamily: fonts.label, fontSize: 15, color: colors.ink3 },
   trackNameOn: { color: colors.ink },
+  callPill: { paddingHorizontal: 4, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: colors.warn, backgroundColor: colors.warnBg },
+  callPillBeaten: { borderColor: colors.volt, backgroundColor: colors.doneBg },
+  callPillText: { fontFamily: fonts.display, fontSize: 10, lineHeight: 12, color: colors.warn },
+  callPillTextBeaten: { color: colors.volt },
   trackAdd: { width: 64 },
   trackSlot: { height: 6, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.line, transform: [{ skewX: '-18deg' }] },
   trackAddText: { color: colors.volt },

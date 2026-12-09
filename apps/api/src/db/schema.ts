@@ -1,4 +1,4 @@
-import type { Activity, AvatarId, CallStatus, Entry, GoalChange, IntegrationId, IntegrationStatus, NotificationKind, PostedRun, Reaction, SavedExercise } from '@sandbag/shared';
+import type { Activity, AvatarId, CallStatus, Entry, GoalChange, IntegrationId, IntegrationStatus, NotificationKind, PostCardLook, PostedRun, Reaction, SavedExercise } from '@sandbag/shared';
 import { sql } from 'drizzle-orm';
 import {
   bigint, boolean, check, date, doublePrecision, foreignKey, index, integer, jsonb, pgSequence, pgTable, primaryKey, real, text, timestamp, uuid,
@@ -111,6 +111,8 @@ export const posts = pgTable('posts', {
   entries: jsonb('entries').$type<Entry[]>().notNull(),
   // A run as it was when posted. Set on a run post, and only there.
   run: jsonb('run').$type<PostedRun>(),
+  // Optional visual card style for workout and run posts in the Crew feed.
+  cardLook: text('card_look').$type<PostCardLook>(),
   // Null means the whole crew at the time of reading.
   recipientIds: uuid('recipient_ids').array(),
   // What the post shows, so the app can tell you've already shown it. Null on a saved workout, and on posts made

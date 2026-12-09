@@ -5,6 +5,7 @@ import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native
 import { api, errorText } from '@/api/client';
 import { forgetSession, useSession } from '@/auth/session';
 import { Avatar } from '@/components/Avatar';
+import { GoalBars, WEEK } from '@/components/GoalBars';
 import { confirm } from '@/components/confirm';
 import { feel, Pop } from '@/components/motion';
 import { Sheet } from '@/components/Sheet';
@@ -15,33 +16,6 @@ import { useData } from '@/data/store';
 import { syncNow } from '@/data/sync';
 import { formatDate, plural, today } from '@/domain/format';
 import { colors, fonts, radius, space } from '@/theme';
-
-/** Days trained can't pass seven, so neither can a goal worth setting. */
-const WEEK = [1, 2, 3, 4, 5, 6, 7];
-
-/** Seven days with the goal lit. Tap a day to set it, instead of typing a number. */
-function GoalBars({ goal, onPick }: { goal: number; onPick?: (days: number) => void }) {
-  return (
-    <View style={styles.bars}>
-      {WEEK.map((day) => {
-        const bar = <Pop key={`${day}-${day <= goal}`} delay={onPick ? 0 : day * 40}><View style={[styles.bar, day <= goal && styles.barOn, { height: 18 + day * 6 }]} /></Pop>;
-        return onPick ? (
-          <Pressable
-            key={day}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: goal === day }}
-            accessibilityLabel={plural(day, 'day')}
-            hitSlop={6}
-            onPress={() => { feel.tap(); onPick(day); }}
-            style={styles.barCell}
-          >
-            {bar}
-          </Pressable>
-        ) : <View key={day} style={styles.barCell}>{bar}</View>;
-      })}
-    </View>
-  );
-}
 
 async function exportData(): Promise<void> {
   const text = JSON.stringify(await api.exportData(), null, 2);
@@ -189,7 +163,7 @@ export default function Settings() {
       <Sheet visible={panel === 'goal'} onClose={close} title="Weekly goal" footer={<Button title="Save" busy={busy === 'goal'} onPress={saveGoal} />}>
         <Text style={styles.goalBig}>{plural(goal, 'day').toUpperCase()}</Text>
         <GoalBars goal={goal} onPick={setGoal} />
-        <Muted>Consistency in the rankings is measured against this, counted as at least 3. Setting it low is noted. A change starts next Monday once you’ve trained this week.</Muted>
+        <Muted>Consistency in the rankings is measured against this, counted as at least 3. Train 2+ days over it consistently and your target moves up to match. Changes are announced to your crew and start next Monday once you’ve trained.</Muted>
       </Sheet>
 
       <Sheet visible={panel === 'logging'} onClose={close} title="Logging style" footer={<Button title="Done" onPress={close} />}>
@@ -220,8 +194,4 @@ const styles = StyleSheet.create({
   goalNumber: { fontFamily: fonts.display, fontSize: 56, lineHeight: 68, color: colors.volt },
   goalLabel: { fontFamily: fonts.label, fontSize: 15, lineHeight: 18, letterSpacing: 1, color: colors.ink2 },
   goalBig: { fontFamily: fonts.display, fontSize: 56, lineHeight: 60, color: colors.volt },
-  bars: { flexDirection: 'row', alignItems: 'flex-end', gap: space.xs, minHeight: 64 },
-  barCell: { flex: 1, justifyContent: 'flex-end' },
-  bar: { backgroundColor: colors.surface2, transform: [{ skewX: '-10deg' }] },
-  barOn: { backgroundColor: colors.volt },
 });

@@ -20,14 +20,14 @@ const WRITE_LIMIT = { config: { rateLimit: { max: 30, timeWindow: '1 minute' } }
 const UUID = /^[0-9a-f-]{36}$/i;
 
 type Post = typeof posts.$inferSelect;
-type PostContent = Pick<typeof posts.$inferInsert, 'kind' | 'title' | 'showWeights' | 'entries' | 'run' | 'loggedWorkoutId' | 'runId'>;
+type PostContent = Pick<typeof posts.$inferInsert, 'kind' | 'title' | 'showWeights' | 'entries' | 'run' | 'cardLook' | 'loggedWorkoutId' | 'runId'>;
 
 /**
  * What a post holds. A run is copied from what was synced, never taken from the request, so what the crew
  * sees is what was logged, and the PB mark is worked out here against every other run of yours.
  */
 async function contentOf(db: DbOrTx, userId: string, input: CreatePost): Promise<PostContent> {
-  if (input.kind === 'share') return { kind: 'share', title: input.title, showWeights: input.showWeights, entries: input.entries, run: null };
+  if (input.kind === 'share') return { kind: 'share', title: input.title, showWeights: input.showWeights, entries: input.entries, run: null, cardLook: null };
   if (input.kind === 'workout') {
     const loggedWorkoutId = input.loggedWorkoutId ?? null;
     if (loggedWorkoutId) {
@@ -35,7 +35,7 @@ async function contentOf(db: DbOrTx, userId: string, input: CreatePost): Promise
         .where(and(eq(loggedWorkouts.ownerId, userId), eq(loggedWorkouts.id, loggedWorkoutId), eq(loggedWorkouts.deleted, false)));
       if (!session) throw badRequest('That session isn’t synced yet, or it’s been deleted');
     }
-    return { kind: 'workout', title: input.title, showWeights: input.showWeights, entries: input.entries, run: null, loggedWorkoutId };
+    return { kind: 'workout', title: input.title, showWeights: input.showWeights, entries: input.entries, run: null, cardLook: input.cardLook ?? null, loggedWorkoutId };
   }
   const own = await db.select().from(runs).where(and(eq(runs.ownerId, userId), eq(runs.deleted, false)));
   const run = own.find((item) => item.id === input.runId);
@@ -48,6 +48,7 @@ async function contentOf(db: DbOrTx, userId: string, input: CreatePost): Promise
     showWeights: true,
     entries: [],
     run: { date: run.date, activity: run.activity, distanceKm: run.distanceKm, seconds: run.seconds, newPb: pb?.name ?? null },
+    cardLook: input.cardLook ?? null,
     runId: run.id,
   };
 }
@@ -94,6 +95,8 @@ async function callViews(db: DbOrTx, where: SQL | undefined, viewerId: string, l
       line: row.call.line,
       status: row.call.status,
       deadlineAt: LIVE_CALLS.includes(row.call.status) ? row.call.deadlineAt.toISOString() : null,
+      resolvedAt: row.call.resolvedAt ? row.call.resolvedAt.toISOString() : null,
+      settledBy: row.call.targetId === viewerId ? row.call.settledBy : null,
       points: side ? CALL_POINTS[row.call.status][side] : 0,
       createdAt: row.call.createdAt.toISOString(),
     };
@@ -144,6 +147,7 @@ async function toViews(db: DbOrTx, rows: Post[], viewerId: string): Promise<Post
     showWeights: row.showWeights,
     entries: visibleEntries(row, viewerId),
     run: row.run,
+    cardLook: row.cardLook ?? null,
     createdAt: row.createdAt.toISOString(),
     reactions: reactions.get(row.id) ?? [],
     replyCount: replyMap.get(row.id) ?? 0,

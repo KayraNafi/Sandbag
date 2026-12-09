@@ -44,11 +44,20 @@ async function setStatus(db: DbOrTx, call: Call, status: CallStatus, settledBy: 
 }
 
 /** Who hears about a verdict, and what they hear. */
-function newsFor(status: CallStatus, target: string, exercise: string): { caller: News | null; target: News | null } {
+function newsFor(status: CallStatus, caller: string, target: string, exercise: string): { caller: News | null; target: News | null } {
   switch (status) {
-    case 'cleared': return { caller: { kind: 'answered', title: 'Call answered', body: voice.callCleared(target, exercise) }, target: null };
-    case 'failed': return { caller: { kind: 'confirmed', title: 'Sandbag confirmed', body: voice.callFailed(target, exercise) }, target: null };
-    case 'watching': return { caller: { kind: 'watching', title: 'Honest miss?', body: voice.callWatching(target, exercise) }, target: null };
+    case 'cleared': return {
+      caller: { kind: 'answered', title: 'Call answered', body: voice.callCleared(target, exercise) },
+      target: { kind: 'answered', title: 'Call cleared', body: voice.callClearedOnYou(caller, exercise) },
+    };
+    case 'failed': return {
+      caller: { kind: 'confirmed', title: 'Sandbag confirmed', body: voice.callFailed(target, exercise) },
+      target: { kind: 'confirmed', title: 'Sandbag confirmed', body: voice.callFailedOnYou(caller, exercise) },
+    };
+    case 'watching': return {
+      caller: { kind: 'watching', title: 'Honest miss?', body: voice.callWatching(target, exercise) },
+      target: { kind: 'watching', title: 'Honest miss?', body: voice.callWatchingOnYou(caller, exercise) },
+    };
     case 'honest': return {
       caller: { kind: 'honest', title: 'Believed', body: voice.callBelieved(target, exercise) },
       target: { kind: 'honest', title: 'Believed', body: voice.callBelievedOnYou(exercise) },
@@ -63,9 +72,10 @@ function newsFor(status: CallStatus, target: string, exercise: string): { caller
 
 /** Tells both sides about a verdict. A title replaces the caller's, for a verdict that changed. */
 async function tell(db: DbOrTx, call: Call, target: string, status: CallStatus, title?: string): Promise<void> {
-  const news = newsFor(status, target, call.exercise);
+  const [callerRow] = await db.select({ displayName: users.displayName }).from(users).where(eq(users.id, call.callerId)).limit(1);
+  const news = newsFor(status, callerRow?.displayName ?? 'Someone', target, call.exercise);
   if (news.caller) await notify(db, call.callerId, { ...news.caller, ...(title ? { title } : {}), route: 'train' });
-  if (news.target) await notify(db, call.targetId, { ...news.target, route: 'train' });
+  if (news.target) await notify(db, call.targetId, { ...news.target, ...(title ? { title } : {}), route: 'train' });
 }
 
 /** Open calls past their deadline fail, and watched misses past theirs are believed. */

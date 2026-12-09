@@ -5,8 +5,7 @@ import { StyleSheet, Text } from 'react-native';
 import { apiAddress, api, errorText } from '@/api/client';
 import { confirm } from '@/components/confirm';
 import { toast } from '@/components/Toast';
-import { Button, Card, Field, Heading, Loading, Muted, Screen, Title } from '@/components/ui';
-import { agoShort } from '@/domain/format';
+import { Ago, Button, Card, Field, Heading, Loading, Muted, Screen, Title } from '@/components/ui';
 import { colors, fonts } from '@/theme';
 
 export default function ApiKeys() {
@@ -71,7 +70,7 @@ export default function ApiKeys() {
       {keys.data?.map((key) => (
         <Card key={key.id}>
           <Text style={styles.name}>{key.name}</Text>
-          <Muted>{key.prefix}… {key.lastUsedAt ? `used ${agoShort(key.lastUsedAt)}` : 'never used'}</Muted>
+          <Muted>{key.prefix}… {key.lastUsedAt ? <>used <Ago iso={key.lastUsedAt} /></> : 'never used'}</Muted>
           <Button title={`Delete ${key.name}`} variant="ghost" onPress={() => void askToDelete(key.id, key.name)} />
         </Card>
       ))}

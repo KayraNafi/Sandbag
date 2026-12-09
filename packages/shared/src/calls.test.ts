@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CALL_POINTS, cappedCallPoints, exposesSandbag, judgeCall, liftIn } from './calls';
+import { CALL_POINTS, callTargetMax, cappedCallPoints, exposesSandbag, isCloseMiss, judgeCall, liftIn, repsToBeat, weightToBeatCall } from './calls';
 import { estimatedMax } from './strength';
 import type { Entry } from './schemas';
 
@@ -58,5 +58,33 @@ describe('cappedCallPoints', () => {
     expect(cappedCallPoints(week('2026-10-26', 5, 5, 5))).toBe(10);
     expect(cappedCallPoints(week('2026-10-26', -5, -10))).toBe(-10);
     expect(cappedCallPoints([...week('2026-10-19', 5, 10), ...week('2026-10-26', 5, -3)])).toBe(12);
+  });
+});
+
+describe('call beating helpers', () => {
+  const target = callTargetMax(60, 8);
+
+  it('finds the smallest rep count at a given weight that strictly beats the call', () => {
+    // At 60 kg, matching 8 doesn't beat it; 9 does.
+    expect(repsToBeat(60, target)).toBe(9);
+    // At 62.5 kg, 6 reps is 72.92 < 74 (fails), 7 reps is 75 > 74 (beats).
+    expect(repsToBeat(62.5, target)).toBe(7);
+    // At 80 kg, 1 rep already beats 74.
+    expect(repsToBeat(80, target)).toBe(1);
+    // Too light even at the 20-rep cap.
+    expect(repsToBeat(30, target)).toBeNull();
+  });
+
+  it('finds the smallest plate step at given reps that strictly beats the call', () => {
+    expect(weightToBeatCall(8, 2.5, target)).toBe(62.5);
+    expect(weightToBeatCall(6, 2.5, target)).toBe(65);
+    expect(weightToBeatCall(10, 2.5, target)).toBe(57.5);
+  });
+
+  it('recognises a close miss within the honest margin', () => {
+    expect(isCloseMiss(target, estimatedMax(62.5, 6))).toBe(true);
+    expect(isCloseMiss(target, estimatedMax(60, 8))).toBe(true);
+    expect(isCloseMiss(target, estimatedMax(62.5, 8))).toBe(false);
+    expect(isCloseMiss(target, estimatedMax(50, 8))).toBe(false);
   });
 });

@@ -162,6 +162,9 @@ export const changePasswordSchema = z.object({ currentPassword: z.string().min(1
 export const deleteAccountSchema = z.object({ password: z.string().min(1).max(200) });
 export const addFriendSchema = z.object({ inviteCode: z.string().trim().min(1).max(32) });
 
+export const POST_CARD_LOOKS = ['receipt', 'volt', 'body', 'pace', 'bib'] as const;
+export type PostCardLook = (typeof POST_CARD_LOOKS)[number];
+
 const postBase = {
   // Chosen by the client, so resending after a lost response can't post twice.
   id: z.string().uuid(),
@@ -176,11 +179,11 @@ const postedEntries = {
 };
 export const createPostSchema = z.discriminatedUnion('kind', [
   // The session it shows, so the app can tell you've already shown it. Optional: older apps don't send it.
-  z.object({ ...postBase, kind: z.literal('workout'), ...postedEntries, loggedWorkoutId: clientId.optional() }),
+  z.object({ ...postBase, kind: z.literal('workout'), ...postedEntries, loggedWorkoutId: clientId.optional(), cardLook: z.enum(POST_CARD_LOOKS).nullable().optional() }),
   // A saved workout, the exercises without anyone's numbers. Nothing to point at: it's a plan, not a session.
   z.object({ ...postBase, kind: z.literal('share'), ...postedEntries }),
   // A run is posted by id. The server copies it from what was synced, so what the crew sees is what was logged.
-  z.object({ ...postBase, kind: z.literal('run'), runId: clientId }),
+  z.object({ ...postBase, kind: z.literal('run'), runId: clientId, cardLook: z.enum(POST_CARD_LOOKS).nullable().optional() }),
 ]);
 export type NewPost = z.input<typeof createPostSchema>;
 export type CreatePost = z.infer<typeof createPostSchema>;
@@ -235,6 +238,8 @@ export interface PostView {
   entries: Entry[];
   /** Set on a run post, and only there. */
   run: PostedRun | null;
+  /** Optional card look shown in the Crew feed. Null renders the plain post. */
+  cardLook: PostCardLook | null;
   createdAt: string;
   reactions: ReactionGroup[];
   replyCount: number;
@@ -272,6 +277,10 @@ export interface CallView {
   status: CallStatus;
   /** When an open call fails, or a watched miss is believed. Null once it's settled. */
   deadlineAt: string | null;
+  /** When the call was settled, or null while still open. */
+  resolvedAt: string | null;
+  /** Logged workout id that answered this call, if any. */
+  settledBy: string | null;
   /** What it did to your score, as whichever side you're on. 0 when it isn't yours. */
   points: number;
   createdAt: string;
@@ -297,7 +306,7 @@ export interface RankingRow {
 }
 
 /** What a notification is about, so the app can show it at a glance without reading the title. */
-export type NotificationKind = 'call' | 'answered' | 'confirmed' | 'watching' | 'honest' | 'reply' | 'reaction' | 'saved' | 'recruit' | 'overtaken' | 'trophy' | 'nudge' | 'wrapped';
+export type NotificationKind = 'call' | 'answered' | 'confirmed' | 'watching' | 'honest' | 'reply' | 'reaction' | 'saved' | 'recruit' | 'overtaken' | 'trophy' | 'nudge' | 'wrapped' | 'goal';
 
 export interface NotificationView {
   id: string;

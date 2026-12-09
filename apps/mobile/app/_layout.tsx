@@ -6,7 +6,7 @@ import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { queryClient } from '@/api/queryClient';
 import { useSession } from '@/auth/session';
 import { stackOptions } from '@/components/header';
@@ -14,6 +14,7 @@ import { ToastHost } from '@/components/Toast';
 import { ConfirmHost } from '@/components/confirm';
 import { useData } from '@/data/store';
 import { useSyncLoop } from '@/data/sync';
+import { refreshClock } from '@/domain/clock';
 import { PushBridge } from '@/push/PushBridge';
 import { WebPushBridge } from '@/push/WebPushBridge';
 import { colors } from '@/theme';
@@ -33,6 +34,24 @@ export default function RootLayout() {
   const [fontsLoaded] = useFonts({ Barlow_400Regular, Barlow_600SemiBold, BarlowCondensed_600SemiBold, BarlowCondensed_800ExtraBold_Italic });
   const status = useSession((state) => state.status);
   useSyncLoop();
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      const onVisible = () => {
+        if (!document.hidden) refreshClock();
+      };
+      document.addEventListener('visibilitychange', onVisible);
+      window.addEventListener('focus', refreshClock);
+      return () => {
+        document.removeEventListener('visibilitychange', onVisible);
+        window.removeEventListener('focus', refreshClock);
+      };
+    }
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') refreshClock();
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === 'web' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => {});
@@ -79,6 +98,7 @@ export default function RootLayout() {
           <Stack.Protected guard={status !== 'signedIn'}>
             <Stack.Screen name="(auth)" options={{ headerShown: false }} />
           </Stack.Protected>
+          <Stack.Screen name="join" options={{ headerShown: false }} />
           <Stack.Screen name="about" options={{ title: 'What’s sandbagging?' }} />
         </Stack>
         <ToastHost />

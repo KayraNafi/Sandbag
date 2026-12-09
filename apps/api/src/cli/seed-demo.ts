@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
-import type { AuthResponse, Entry, LoggedWorkout, PostView, RankingRow, SavedExercise, SavedWorkout } from '@sandbag/shared';
+import type { AuthResponse, Entry, LoggedWorkout, PostCardLook, PostView, RankingRow, SavedExercise, SavedWorkout } from '@sandbag/shared';
 import { and, eq, inArray, like, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
@@ -56,9 +56,10 @@ const session = (title: string, day: number, entries: Entry[], savedWorkoutId: s
 const sync = (token: string, loggedWorkouts: LoggedWorkout[], savedWorkouts: SavedWorkout[] = []) =>
   call('POST', '/sync', token, { cursor: 0, loggedWorkouts, savedWorkouts });
 
-const post = (token: string, kind: 'workout' | 'share', title: string, caption: string, entries: Entry[], options: { showWeights?: boolean; recipientIds?: string[] } = {}) =>
+const post = (token: string, kind: 'workout' | 'share', title: string, caption: string, entries: Entry[], options: { showWeights?: boolean; recipientIds?: string[]; cardLook?: PostCardLook | null } = {}) =>
   call<PostView>('POST', '/posts', token, {
     id: randomUUID(), kind, title, caption, entries, showWeights: options.showWeights ?? kind === 'workout', recipientIds: options.recipientIds ?? [],
+    ...(kind === 'workout' && options.cardLook !== undefined ? { cardLook: options.cardLook } : {}),
   });
 
 const reply = (token: string, id: string, text: string) => call('POST', `/posts/${id}/replies`, token, { text });
@@ -159,17 +160,17 @@ await sync(dex.token, rise('Pull', 'Deadlift', fullWeeks(1), 100, [[4, 100.5], [
 await sync(bruno.token, rise('Deadlifts', 'Deadlift', [22, 15, 8], 100, [])); // The one session that fails his call comes below.
 // Chad hasn't logged a thing. He has reasons.
 
-const roccoPost = await post(rocco.token, 'workout', 'Upper', 'New bench best. I’ll be insufferable.', [lift('Bench press', 61.5, { rpe: 9 }), lift('Lat pulldown', 62.5), lift('Cable curls', 15.9, { note: 'last set 18' })]);
+const roccoPost = await post(rocco.token, 'workout', 'Upper', 'New bench best. I’ll be insufferable.', [lift('Bench press', 61.5, { rpe: 9 }), lift('Lat pulldown', 62.5), lift('Cable curls', 15.9, { note: 'last set 18' })], { cardLook: 'volt' });
 await reply(dex.token, roccoPost.id, 'Finally.');
 await respect(dex.token, roccoPost.id);
 
-const dexPost = await post(dex.token, 'workout', 'Pull', 'Not telling you the weights. Ask me why.', [lift('Deadlift', 101, { rpe: 6 }), lift('Lat pulldown', 74)], { showWeights: false });
+const dexPost = await post(dex.token, 'workout', 'Pull', 'Not telling you the weights. Ask me why.', [lift('Deadlift', 101, { rpe: 6 }), lift('Lat pulldown', 74, { rpe: 6 })], { showWeights: false, cardLook: 'receipt' });
 await respect(tony.token, dexPost.id);
 
 await post(tony.token, 'share', 'Push Day', 'The one that actually fixed my shoulders.', [lift('Incline press', null, { sets: 4, reps: 10 }), lift('Lateral raises', null, { sets: 3, reps: 15 }), lift('Dips', null, { sets: 3, reps: 12 }), lift('Rope', null, { kind: 'time', sets: null, reps: null, minutes: 5 })]);
 await post(rocco.token, 'share', 'Leg Day From Hell', 'You won’t walk. You’re welcome.', [lift('Squat', null, { sets: 5, reps: 5 }), lift('Hip thrust', null, { sets: 4, reps: 8 }), lift('Walking lunges', null, { sets: 3, reps: 20 })]);
-await post(tony.token, 'workout', 'For your eyes only', 'Only sent this to you. Don’t tell Dex.', [lift('Squat', 72.5, { rpe: 10, note: 'never again' })], { recipientIds: [me.id] });
-const chadPost = await post(chad.token, 'workout', 'Starting Monday', 'This time I mean it.', [lift('Walking to the gym', null, { note: 'got as far as the car' })]);
+await post(tony.token, 'workout', 'For your eyes only', 'Only sent this to you. Don’t tell Dex.', [lift('Squat', 72.5, { rpe: 10, note: 'never again' })], { recipientIds: [me.id], cardLook: 'body' });
+const chadPost = await post(chad.token, 'workout', 'Starting Monday', 'This time I mean it.', [lift('Walking to the gym', null, { note: 'got as far as the car' })], { cardLook: 'receipt' });
 // Chad posted yesterday and nothing since, so there's someone to nudge.
 await db.update(schema.posts).set({ createdAt: sql`now() - interval '1 day'` }).where(eq(schema.posts.id, chadPost.id));
 

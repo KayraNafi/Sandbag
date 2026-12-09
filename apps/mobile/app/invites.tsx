@@ -1,8 +1,10 @@
 import { INVITE_GOALS } from '@sandbag/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Clipboard from 'expo-clipboard';
-import { useState } from 'react';
-import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import * as Linking from 'expo-linking';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { api, errorText } from '@/api/client';
 import { confirm } from '@/components/confirm';
 import { toast } from '@/components/Toast';
@@ -12,10 +14,30 @@ import { Avatar } from '@/components/Avatar';
 import { Icon } from '@/components/icons';
 import { colors, fonts, space } from '@/theme';
 
+function buildInviteUrl(inviteCode: string): string {
+  const encoded = encodeURIComponent(inviteCode);
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    return `${window.location.origin}/join?code=${encoded}`;
+  }
+  const apiUrl = process.env.EXPO_PUBLIC_API_URL;
+  if (apiUrl && /^https?:\/\//i.test(apiUrl)) {
+    try {
+      return `${new URL(apiUrl).origin}/join?code=${encoded}`;
+    } catch {
+      // Fall through to app deep link.
+    }
+  }
+  return Linking.createURL('/join', { queryParams: { code: inviteCode } });
+}
+
 export default function Invites() {
+  const { code: incomingCode } = useLocalSearchParams<{ code?: string }>();
   const client = useQueryClient();
   const invites = useQuery({ queryKey: ['invites'], queryFn: api.invites });
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(incomingCode ?? '');
+  useEffect(() => {
+    if (incomingCode) setCode(incomingCode);
+  }, [incomingCode]);
   const add = useMutation({
     mutationFn: () => api.addFriend(code),
     onSuccess: (friend) => {
@@ -50,29 +72,48 @@ export default function Invites() {
   };
 
   const data = invites.data;
-  const copy = async () => {
+  const inviteUrl = data ? buildInviteUrl(data.code) : '';
+  const copyLink = async () => {
+    if (!data) return;
+    await Clipboard.setStringAsync(inviteUrl);
+    toast('Invite link copied.');
+  };
+  const copyCode = async () => {
     if (!data) return;
     await Clipboard.setStringAsync(data.code);
-    toast('Copied. Now use it on someone.');
+    toast('Code copied.');
   };
-  const share = () => data && Share.share({ message: `I log my lifts on Sandbag and I need witnesses. Invite code: ${data.code}` }).catch(() => copy());
+  const share = () => data && Share.share({
+    message: `I log my lifts on Sandbag and I need witnesses. Join my crew: ${inviteUrl}`,
+    url: inviteUrl,
+  }).catch(() => copyLink());
 
   return (
     <Screen padTop={false} onRefresh={() => invites.refetch()}>
       <Title>Bring witnesses</Title>
       <Muted>A personal record nobody saw is just a rumour.</Muted>
+      {incomingCode ? (
+        <Card style={styles.incomingCard}>
+          <Label style={styles.incomingLabel}>Invite link received</Label>
+          <Text style={styles.code}>{incomingCode}</Text>
+          <Button title="Add to crew" disabled={!code.trim()} busy={add.isPending} onPress={() => add.mutate()} />
+        </Card>
+      ) : null}
       {invites.isPending ? <Loading /> : null}
       {invites.isError ? <Muted>Can’t load your invites right now.</Muted> : null}
       {data ? (
         <>
           <Card>
-            <Label>Your invite code</Label>
-            <Text selectable style={styles.code}>{data.code}</Text>
+            <Label>Your invite link & code</Label>
+            <Pressable accessibilityRole="button" accessibilityLabel="Copy invite code" onPress={() => void copyCode()}>
+              <Text selectable style={styles.code}>{data.code}</Text>
+            </Pressable>
+            <Muted numberOfLines={1}>{inviteUrl}</Muted>
             <Row>
-              <View style={styles.flex}><Button title="Share" onPress={share} /></View>
-              <View style={styles.flex}><Button title="Copy" variant="ghost" onPress={copy} /></View>
+              <View style={styles.flex}><Button title="Share link" onPress={share} /></View>
+              <View style={styles.flex}><Button title="Copy link" variant="ghost" onPress={copyLink} /></View>
             </Row>
-            <Muted>Anyone with this code can join and see your posts. Only give it to people you know.</Muted>
+            <Muted>Anyone with this link or code can join and see your posts. Only give it to people you know.</Muted>
             <Button title="Get a new code" variant="ghost" busy={rotate.isPending} onPress={() => void askToRotate()} />
           </Card>
           <Card>
@@ -127,4 +168,6 @@ const styles = StyleSheet.create({
   section: { marginTop: space.md },
   remove: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   pressed: { backgroundColor: colors.surface2 },
+  incomingCard: { borderColor: colors.volt },
+  incomingLabel: { color: colors.volt },
 });

@@ -3,7 +3,7 @@ import { DAY_MS, hasSetWeights, ON_TIME_DAYS, onTime, setsOf, type Entry } from 
 const pad = (value: number) => String(value).padStart(2, '0');
 
 export const toIsoDate = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-export const today = () => toIsoDate(new Date());
+export const today = (now = Date.now()) => toIsoDate(new Date(now));
 
 function parseIso(iso: string): Date {
   const [year = 1970, month = 1, day = 1] = iso.split('-').map(Number);
@@ -38,22 +38,22 @@ export function dayLabel(iso: string, from: string = today()): string {
   return parseIso(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
-export function agoText(iso: string): string {
-  const days = Math.round((parseIso(today()).getTime() - parseIso(iso).getTime()) / 86_400_000);
+export function agoText(iso: string, from: string = today()): string {
+  const days = Math.round((parseIso(from).getTime() - parseIso(iso).getTime()) / 86_400_000);
   if (days <= 0) return 'today';
   return days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
-export function agoShort(isoTime: string): string {
-  const minutes = Math.round((Date.now() - Date.parse(isoTime)) / 60_000);
+export function agoShort(isoTime: string, now = Date.now()): string {
+  const minutes = Math.round((now - Date.parse(isoTime)) / 60_000);
   if (minutes < 1) return 'now';
   if (minutes < 60) return `${minutes}m`;
   if (minutes < 1440) return `${Math.round(minutes / 60)}h`;
   return `${Math.round(minutes / 1440)}d`;
 }
 
-export const agoLong = (isoTime: string) => {
-  const short = agoShort(isoTime);
+export const agoLong = (isoTime: string, now = Date.now()) => {
+  const short = agoShort(isoTime, now);
   return short === 'now' ? 'just now' : `${short} ago`;
 };
 
@@ -101,8 +101,8 @@ export const signed = (value: number) => `${value > 0 ? '+' : ''}${value}%`;
 export const signedPoints = (value: number) => `${value > 0 ? '+' : ''}${value}`;
 
 /** Whole days until a deadline, counting today: "5 days left", then "last day". */
-export function daysLeft(isoTime: string): string {
-  const days = Math.ceil((Date.parse(isoTime) - Date.now()) / DAY_MS);
+export function daysLeft(isoTime: string, now = Date.now()): string {
+  const days = Math.ceil((Date.parse(isoTime) - now) / DAY_MS);
   return days <= 1 ? 'last day' : `${days} days left`;
 }
 
