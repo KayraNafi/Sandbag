@@ -24,7 +24,7 @@ describe('a session’s card', () => {
   });
 
   it('lists each lift by its top set, and the ones that beat their best', () => {
-    expect(card.lines).toEqual([{ name: 'Bench press', value: '85 × 8' }, { name: 'Triceps pushdown', value: '30 × 8' }]);
+    expect(card.lines).toEqual([{ name: 'Bench press', value: '85 kg × 8' }, { name: 'Triceps pushdown', value: '30 kg × 8' }]);
     expect(card.bests).toEqual(['Bench press']);
   });
 
@@ -78,9 +78,15 @@ describe('a month’s wrapped', () => {
     expect(card.facts).toEqual([{ value: '2', label: 'SESSIONS' }, { value: '9', label: 'SETS' }, { value: '5', label: 'KM ON FOOT' }]);
   });
 
-  it('lists the most-done lifts first with their best, and names what beat everything before the month', () => {
-    expect(card.lines).toEqual([{ name: 'Bench press', value: '85 × 8 · 2×' }, { name: 'Squat', value: '100 × 8 · 1×' }]);
+  it('ranks new bests first, then heaviest (doubling per-side weights)', () => {
+    expect(card.lines).toEqual([{ name: 'Bench press', value: '85 kg × 8' }, { name: 'Squat', value: '100 kg × 8' }]);
     expect(card.bests).toEqual(['Bench press']);
+    const perSideCard = wrappedCard('2026-11', [
+      logged('A', '2026-11-02', [entry('Crunch', 54), entry('Pec deck', 72), entry('Plate-loaded chest press', 65, { perSide: true })]),
+      logged('B', '2026-11-09', [entry('Crunch', 54)]),
+    ], []);
+    expect(perSideCard.lines.map((line) => line.name)).toEqual(['Plate-loaded chest press', 'Pec deck', 'Crunch']);
+    expect(perSideCard.lines[0]?.value).toBe('65 kg/side × 8');
   });
 });
 

@@ -85,7 +85,7 @@ function topSet(entry: Entry, hideWeights = false): string {
   if (entry.kind === 'time') return `${num(entry.minutes ?? 0)} min`;
   if (hideWeights) return `${entry.sets ?? 1} × ${entry.reps ?? '–'}`;
   const best = bestSet(entry);
-  if (best) return `${num(best.weight)} × ${best.reps ?? '–'}`;
+  if (best) return `${num(best.weight)} ${entry.perSide ? 'kg/side' : 'kg'} × ${best.reps ?? '–'}`;
   return `${entry.sets ?? 1} × ${entry.reps ?? '–'}`;
 }
 
@@ -315,7 +315,8 @@ export function postCardData(post: PostView, hideWeightsForViewer = false): Card
   };
 }
 
-const LIFTS_SHOWN = 8;
+/** Heaviest-first score for ranking lifts, doubling per-side weights so unilateral loads rank fairly. */
+const liftScore = (entry: Entry) => (metricOf(entry) ?? 0) * (entry.perSide ? 2 : 1);
 
 /**
  * A Monday-to-Sunday week summed up as a card, ready to share from the Profile tab.
@@ -339,23 +340,30 @@ export function weekCard(
       const key = exerciseKey(entry.name);
       const seen = lifts.get(key) ?? { name: entry.name, days: new Set<string>(), best: entry };
       seen.days.add(workout.date);
-      if ((metricOf(entry) ?? -1) > (metricOf(seen.best) ?? -1)) seen.best = entry;
+      if (liftScore(entry) > liftScore(seen.best)) seen.best = entry;
       lifts.set(key, seen);
     }
   }
-  const ranked = [...lifts.values()].sort((a, b) => b.days.size - a.days.size || (metricOf(b.best) ?? 0) - (metricOf(a.best) ?? 0));
   const index = buildHistory(workouts);
-  const bests = ranked.filter((lift) => {
+  const bestKeys = new Set<string>();
+  for (const [key, lift] of lifts) {
     const value = metricOf(lift.best);
     const before = bestBefore(index, lift.name, monday);
-    return value !== null && before !== null && value > before;
-  }).map((lift) => lift.name);
+    if (value !== null && before !== null && value > before) bestKeys.add(key);
+  }
+  const ranked = [...lifts.entries()]
+    .sort(([keyA, a], [keyB, b]) =>
+      Number(bestKeys.has(keyB)) - Number(bestKeys.has(keyA))
+      || liftScore(b.best) - liftScore(a.best)
+      || b.days.size - a.days.size)
+    .map(([, lift]) => lift);
+  const bests = ranked.filter((lift) => bestKeys.has(exerciseKey(lift.name))).map((lift) => lift.name);
 
   const endDate = sunday < today() ? sunday : today();
   const goal = effectiveGoal(goals, trainedDates(workouts), monday);
   const days = new Set(sessions.map((workout) => workout.date)).size;
   const streak = streakOn(workouts, goals, endDate);
-  const featuredIndex = pickFeaturedIndex(ranked.slice(0, LIFTS_SHOWN).map((item) => item.best), bests);
+  const featuredIndex = pickFeaturedIndex(ranked.map((item) => item.best), bests);
 
   let verdict: CardVerdict;
   let receiptFooter = 'SEE YOU MONDAY. NO EXCUSES.';
@@ -375,7 +383,7 @@ export function weekCard(
     receiptFooter = 'THERE’S ALWAYS MONDAY.';
   }
 
-  const lines = ranked.slice(0, LIFTS_SHOWN).map((lift) => ({ name: lift.name, value: `${topSet(lift.best)}${lift.days.size > 1 ? ` · ${lift.days.size}×` : ''}` }));
+  const lines = ranked.map((lift) => ({ name: lift.name, value: topSet(lift.best) }));
   const receiptExtras: { label: string; value: string }[] = [
     ...(moved > 0 ? [{ label: 'WEIGHT OF', value: voice.liftedThing(moved).toUpperCase() }] : []),
     { label: 'GOAL', value: `${days} / ${goal} DAYS` },
@@ -422,25 +430,32 @@ export function wrappedCard(month: string, workouts: LoggedWorkout[], runs: Run[
   const km = walked.reduce((sum, run) => sum + run.distanceKm, 0);
   const sets = sessions.reduce((sum, workout) => sum + workout.entries.reduce((count, entry) => count + (entry.kind === 'strength' ? setsOf(entry).length : 0), 0), 0);
 
-  // Each lift's best of the month, and how many days it was done.
+  // Each lift's best of the month, ranked with new bests first and then heaviest (doubling per-side loads).
   const lifts = new Map<string, { name: string; days: Set<string>; best: LoggedWorkout['entries'][number] }>();
   for (const workout of sessions) {
     for (const entry of workout.entries) {
       const key = exerciseKey(entry.name);
       const seen = lifts.get(key) ?? { name: entry.name, days: new Set<string>(), best: entry };
       seen.days.add(workout.date);
-      if ((metricOf(entry) ?? -1) > (metricOf(seen.best) ?? -1)) seen.best = entry;
+      if (liftScore(entry) > liftScore(seen.best)) seen.best = entry;
       lifts.set(key, seen);
     }
   }
-  const ranked = [...lifts.values()].sort((a, b) => b.days.size - a.days.size || (metricOf(b.best) ?? 0) - (metricOf(a.best) ?? 0));
   const index = buildHistory(workouts);
-  const bests = ranked.filter((lift) => {
+  const bestKeys = new Set<string>();
+  for (const [key, lift] of lifts) {
     const value = metricOf(lift.best);
     const before = bestBefore(index, lift.name, `${month}-01`);
-    return value !== null && before !== null && value > before;
-  }).map((lift) => lift.name);
-  const featuredIndex = pickFeaturedIndex(ranked.slice(0, LIFTS_SHOWN).map((item) => item.best), bests);
+    if (value !== null && before !== null && value > before) bestKeys.add(key);
+  }
+  const ranked = [...lifts.entries()]
+    .sort(([keyA, a], [keyB, b]) =>
+      Number(bestKeys.has(keyB)) - Number(bestKeys.has(keyA))
+      || liftScore(b.best) - liftScore(a.best)
+      || b.days.size - a.days.size)
+    .map(([, lift]) => lift);
+  const bests = ranked.filter((lift) => bestKeys.has(exerciseKey(lift.name))).map((lift) => lift.name);
+  const featuredIndex = pickFeaturedIndex(ranked.map((item) => item.best), bests);
 
   const [year, monthNumber] = month.split('-').map(Number) as [number, number];
   const lastDay = toIsoDate(new Date(year, monthNumber, 0));
@@ -455,7 +470,7 @@ export function wrappedCard(month: string, workouts: LoggedWorkout[], runs: Run[
       ...(sets ? [{ value: String(sets), label: setWord(sets) }] : []),
       ...(km ? [{ value: kmText(km).replace(' km', ''), label: 'KM ON FOOT' }] : []),
     ],
-    lines: ranked.slice(0, LIFTS_SHOWN).map((lift) => ({ name: lift.name, value: `${topSet(lift.best)} · ${lift.days.size}×` })),
+    lines: ranked.map((lift) => ({ name: lift.name, value: topSet(lift.best) })),
     ...(featuredIndex !== undefined ? { featuredIndex } : {}),
     bests,
     load: muscleLoad(sessions.flatMap((workout) => workout.entries)),

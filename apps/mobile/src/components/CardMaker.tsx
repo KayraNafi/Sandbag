@@ -56,6 +56,7 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
   const [showNote, setShowNote] = useState(true);
   const [customNote, setCustomNote] = useState('');
   const [darkScrim, setDarkScrim] = useState(false);
+  const [pickedLines, setPickedLines] = useState<number[] | 'none'>([]);
   const [tool, setTool] = useState<PhotoTool>('style');
   // Kept here, so the grid shows the photo just as it was arranged.
   const [place, setPlace] = useState<StickerPlace>(START_PLACE);
@@ -73,7 +74,8 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
     showNote,
     customNote,
     darkScrim,
-  }), [photoStyles, photoStyle, featured, showStamp, showBody, showAvatar, showTitle, showNote, customNote, darkScrim]);
+    pickedLines,
+  }), [photoStyles, photoStyle, featured, showStamp, showBody, showAvatar, showTitle, showNote, customNote, darkScrim, pickedLines]);
 
   useEffect(() => {
     if (shownWidth > 0 && !didInit.current) {
@@ -166,18 +168,40 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
   };
   const movedOrZoomed = photoTransform.x !== 0 || photoTransform.y !== 0 || photoTransform.scale !== 1 || place.x !== 0 || place.y !== 0 || place.size !== 1;
 
-  const tools: { key: PhotoTool; label: string }[] = look === 'calendar'
+  const toggleLinePick = (index: number) => {
+    feel.tap();
+    setPickedLines((curr) => {
+      const list = curr === 'none' ? [] : curr;
+      if (list.includes(index)) return list.filter((item) => item !== index);
+      if (list.length >= 5) {
+        toast('Up to 5 lifts fit on the card.');
+        return list;
+      }
+      return [...list, index];
+    });
+  };
+
+  const isListLook = look === 'receipt' || look === 'volt' || look === 'grid';
+  const tools: { key: PhotoTool; label: string }[] = look === 'photo'
     ? [
-        { key: 'show', label: 'Show' },
-        { key: 'line', label: 'Line' },
-      ]
-    : [
         { key: 'style', label: 'Style' },
         ...(!calendarOnly && data.lines.length > 0 && photoOptions.style !== 'calendar' ? [{ key: 'lift' as const, label: 'Lift' }] : []),
         { key: 'show', label: 'Show' },
         ...(supportsLine ? [{ key: 'line' as const, label: 'Line' }] : []),
         ...(photo ? [{ key: 'photo' as const, label: 'Photo' }] : []),
-      ];
+      ]
+    : look === 'sticker'
+      ? [
+          ...(data.lines.length > 0 ? [{ key: 'lift' as const, label: 'Lift' }] : []),
+          { key: 'show', label: 'Show' },
+          { key: 'line', label: 'Line' },
+        ]
+      : [
+          ...(isListLook && data.lines.length > 0 ? [{ key: 'lift' as const, label: 'Lifts' }] : []),
+          { key: 'show', label: 'Show' },
+          { key: 'line', label: 'Line' },
+          ...(look === 'grid' ? [{ key: 'photo' as const, label: 'Photo' }] : []),
+        ];
   const activeTool = tools.some((item) => item.key === tool) ? tool : tools[0]!.key;
 
   return (
@@ -239,7 +263,7 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
           ))}
         </ScrollView>
 
-        {look === 'photo' || look === 'calendar' ? (
+        {tools.length > 0 ? (
           <View style={styles.studio}>
             <View style={styles.toolBar}>
               {tools.map((item) => {
@@ -279,33 +303,70 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
 
               {activeTool === 'lift' ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: featured === 'top3' }}
-                    onPress={() => { feel.tap(); setFeatured('top3'); }}
-                    style={[styles.chip, featured === 'top3' && styles.chipOn]}
-                  >
-                    <Text style={[styles.chipText, featured === 'top3' && styles.chipTextOn]}>Top 3</Text>
-                  </Pressable>
-                  {data.lines.map((line, i) => (
-                    <Pressable
-                      key={`${line.name}-${i}`}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: featured === i }}
-                      onPress={() => { feel.tap(); setFeatured(i); }}
-                      style={[styles.chip, featured === i && styles.chipOn]}
-                    >
-                      <Text numberOfLines={1} style={[styles.chipText, featured === i && styles.chipTextOn]}>{line.name}</Text>
-                    </Pressable>
-                  ))}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: featured === 'none' }}
-                    onPress={() => { feel.tap(); setFeatured('none'); }}
-                    style={[styles.chip, featured === 'none' && styles.chipOn]}
-                  >
-                    <Text style={[styles.chipText, featured === 'none' && styles.chipTextOn]}>No lift</Text>
-                  </Pressable>
+                  {isListLook ? (
+                    <>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: Array.isArray(pickedLines) && pickedLines.length === 0 }}
+                        onPress={() => { feel.tap(); setPickedLines([]); }}
+                        style={[styles.chip, Array.isArray(pickedLines) && pickedLines.length === 0 && styles.chipOn]}
+                      >
+                        <Text style={[styles.chipText, Array.isArray(pickedLines) && pickedLines.length === 0 && styles.chipTextOn]}>Auto</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: pickedLines === 'none' }}
+                        onPress={() => { feel.tap(); setPickedLines('none'); }}
+                        style={[styles.chip, pickedLines === 'none' && styles.chipOn]}
+                      >
+                        <Text style={[styles.chipText, pickedLines === 'none' && styles.chipTextOn]}>None</Text>
+                      </Pressable>
+                      {data.lines.map((line, i) => {
+                        const on = Array.isArray(pickedLines) && pickedLines.includes(i);
+                        return (
+                          <Pressable
+                            key={`${line.name}-${i}`}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: on }}
+                            onPress={() => toggleLinePick(i)}
+                            style={[styles.chip, on && styles.chipOn]}
+                          >
+                            <Text numberOfLines={1} style={[styles.chipText, on && styles.chipTextOn]}>{line.name}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </>
+                  ) : (
+                    <>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: featured === 'top3' }}
+                        onPress={() => { feel.tap(); setFeatured('top3'); }}
+                        style={[styles.chip, featured === 'top3' && styles.chipOn]}
+                      >
+                        <Text style={[styles.chipText, featured === 'top3' && styles.chipTextOn]}>Top 3</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: featured === 'none' }}
+                        onPress={() => { feel.tap(); setFeatured('none'); }}
+                        style={[styles.chip, featured === 'none' && styles.chipOn]}
+                      >
+                        <Text style={[styles.chipText, featured === 'none' && styles.chipTextOn]}>None</Text>
+                      </Pressable>
+                      {data.lines.map((line, i) => (
+                        <Pressable
+                          key={`${line.name}-${i}`}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: featured === i }}
+                          onPress={() => { feel.tap(); setFeatured(i); }}
+                          style={[styles.chip, featured === i && styles.chipOn]}
+                        >
+                          <Text numberOfLines={1} style={[styles.chipText, featured === i && styles.chipTextOn]}>{line.name}</Text>
+                        </Pressable>
+                      ))}
+                    </>
+                  )}
                 </ScrollView>
               ) : null}
 
@@ -316,24 +377,24 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
                       <Text style={[styles.chipText, showStamp && styles.chipTextOn]}>Stamp</Text>
                     </Pressable>
                   ) : null}
-                  {look === 'photo' && hasBody && photoOptions.style !== 'receipt' && photoOptions.style !== 'calendar' ? (
+                  {hasBody && (look === 'sticker' || look === 'grid' || (look === 'photo' && photoOptions.style !== 'receipt' && photoOptions.style !== 'calendar')) ? (
                     <Pressable accessibilityRole="button" accessibilityState={{ selected: showBody }} onPress={() => { feel.tap(); setShowBody((v) => !v); }} style={[styles.chip, showBody && styles.chipOn]}>
                       <Text style={[styles.chipText, showBody && styles.chipTextOn]}>Muscles</Text>
                     </Pressable>
                   ) : null}
-                  {data.author && (look === 'calendar' || supportsLine) ? (
+                  {data.author && look !== 'podium' && (look !== 'photo' || supportsLine) ? (
                     <Pressable accessibilityRole="button" accessibilityState={{ selected: showAvatar }} onPress={() => { feel.tap(); setShowAvatar((v) => !v); }} style={[styles.chip, showAvatar && styles.chipOn]}>
                       <Text style={[styles.chipText, showAvatar && styles.chipTextOn]}>Avatar</Text>
                     </Pressable>
                   ) : null}
-                  {look === 'calendar' || (photoOptions.style !== 'clean' && photoOptions.style !== 'bib') ? (
+                  {look !== 'pace' && look !== 'bib' && (look !== 'photo' || (photoOptions.style !== 'clean' && photoOptions.style !== 'bib')) ? (
                     <Pressable accessibilityRole="button" accessibilityState={{ selected: showTitle }} onPress={() => { feel.tap(); setShowTitle((v) => !v); }} style={[styles.chip, showTitle && styles.chipOn]}>
                       <Text style={[styles.chipText, showTitle && styles.chipTextOn]}>Title</Text>
                     </Pressable>
                   ) : null}
-                  {look === 'photo' && (photoOptions.style === 'poster' || photoOptions.style === 'calendar') ? (
+                  {look === 'sticker' || (look === 'photo' && (photoOptions.style === 'poster' || photoOptions.style === 'calendar')) ? (
                     <Pressable accessibilityRole="button" accessibilityState={{ selected: darkScrim }} onPress={() => { feel.tap(); setDarkScrim((v) => !v); }} style={[styles.chip, darkScrim && styles.chipOn]}>
-                      <Text style={[styles.chipText, darkScrim && styles.chipTextOn]}>Darker shade</Text>
+                      <Text style={[styles.chipText, darkScrim && styles.chipTextOn]}>{look === 'sticker' ? 'Backdrop' : 'Darker shade'}</Text>
                     </Pressable>
                   ) : null}
                 </ScrollView>
@@ -350,7 +411,7 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
                       maxLength={90}
                       value={customNote}
                       onChangeText={setCustomNote}
-                      placeholder={data.verdict?.note ?? data.quip ?? 'Type your own line…'}
+                      placeholder={look === 'receipt' ? (data.receiptFooter ?? 'Type your own line…') : (data.verdict?.note ?? data.quip ?? 'Type your own line…')}
                       placeholderTextColor={colors.ink3}
                       style={styles.noteInput}
                     />
@@ -365,31 +426,47 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
                 </View>
               ) : null}
 
-              {activeTool === 'photo' && photo ? (
-                <View style={styles.inlineRow}>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Zoom out photo" onPress={() => zoomPhoto(-0.2)} style={styles.chip}>
-                    <Text style={styles.chipText}>−</Text>
-                  </Pressable>
-                  <Text style={styles.zoomLabel}>{Math.round(photoTransform.scale * 100)}%</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Zoom in photo" onPress={() => zoomPhoto(0.2)} style={styles.chip}>
-                    <Text style={styles.chipText}>+</Text>
-                  </Pressable>
-                  {movedOrZoomed ? (
-                    <Pressable accessibilityRole="button" onPress={() => { feel.tap(); setPhotoTransform(START_PHOTO); setPlace(START_PLACE); }} style={styles.chip}>
-                      <Text style={styles.chipText}>Reset</Text>
+              {activeTool === 'photo' ? (
+                photo ? (
+                  <View style={styles.inlineRow}>
+                    {look === 'photo' ? (
+                      <>
+                        <Pressable accessibilityRole="button" accessibilityLabel="Zoom out photo" onPress={() => zoomPhoto(-0.2)} style={styles.chip}>
+                          <Text style={styles.chipText}>−</Text>
+                        </Pressable>
+                        <Text style={styles.zoomLabel}>{Math.round(photoTransform.scale * 100)}%</Text>
+                        <Pressable accessibilityRole="button" accessibilityLabel="Zoom in photo" onPress={() => zoomPhoto(0.2)} style={styles.chip}>
+                          <Text style={styles.chipText}>+</Text>
+                        </Pressable>
+                        {movedOrZoomed ? (
+                          <Pressable accessibilityRole="button" onPress={() => { feel.tap(); setPhotoTransform(START_PHOTO); setPlace(START_PLACE); }} style={styles.chip}>
+                            <Text style={styles.chipText}>Reset</Text>
+                          </Pressable>
+                        ) : null}
+                      </>
+                    ) : (
+                      <Pressable accessibilityRole="button" onPress={() => { feel.tap(); setPhoto(null); }} style={styles.chip}>
+                        <Text style={styles.chipText}>Remove photo</Text>
+                      </Pressable>
+                    )}
+                    <View style={styles.flex} />
+                    <Pressable accessibilityRole="button" hitSlop={8} onPress={() => void pickPhoto()}>
+                      <Text style={styles.actionLink}>Change</Text>
                     </Pressable>
-                  ) : null}
-                  <View style={styles.flex} />
-                  <Pressable accessibilityRole="button" hitSlop={8} onPress={() => void pickPhoto()}>
-                    <Text style={styles.actionLink}>Change</Text>
-                  </Pressable>
-                </View>
+                  </View>
+                ) : (
+                  <View style={styles.inlineRow}>
+                    <Pressable accessibilityRole="button" onPress={() => void pickPhoto()} style={[styles.chip, styles.chipOn]}>
+                      <Text style={[styles.chipText, styles.chipTextOn]}>+ Add photo</Text>
+                    </Pressable>
+                    <Text style={styles.offHint}>Optional — tap top-left tile or here</Text>
+                  </View>
+                )
               ) : null}
             </View>
           </View>
         ) : null}
         {look === 'sticker' ? <Text style={styles.hint}>See-through, so it goes on top of any photo or story.</Text> : null}
-        {look === 'grid' ? <Text style={styles.hint}>All of them in one story, your photo included.</Text> : null}
       </ScrollView>
 
       <View style={styles.footerRow}>

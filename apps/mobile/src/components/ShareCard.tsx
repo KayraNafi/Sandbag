@@ -3,7 +3,7 @@ import { forwardRef, useEffect, useRef, type ComponentRef, type ReactNode } from
 import { Animated, Image, PanResponder, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import type { CardData, CardStat } from '@/domain/card';
-import { fitSize, formatDate } from '@/domain/format';
+import { fitSize, formatDate, formatMonth } from '@/domain/format';
 import { colors, fonts, space } from '@/theme';
 import { Avatar } from './Avatar';
 import { BodyMap } from './BodyMap';
@@ -51,6 +51,8 @@ export interface PhotoOptions {
   /** Custom line typed by the user; when empty, falls back to the session's verdict note or quip. */
   customNote: string;
   darkScrim: boolean;
+  /** Optional custom selection of lift indices for list cards (Receipt / Volt); empty means auto top 5, 'none' hides lifts. */
+  pickedLines?: number[] | 'none';
 }
 
 function resolvedNote(data: CardData, options: Pick<PhotoOptions, 'showNote' | 'customNote'>): string | null {
@@ -58,6 +60,18 @@ function resolvedNote(data: CardData, options: Pick<PhotoOptions, 'showNote' | '
   const typed = options.customNote.trim();
   if (typed) return typed;
   return data.verdict?.note ?? data.quip ?? null;
+}
+
+/** Which lift lines to list on Receipt and Volt cards, respecting any custom picks or 'none'. */
+function listedLines(data: CardData, options: Pick<PhotoOptions, 'pickedLines'>, limit = 5): { shown: { name: string; value: string }[]; more: number; hidden: boolean } {
+  if (options.pickedLines === 'none') return { shown: [], more: 0, hidden: true };
+  const picked = options.pickedLines?.filter((i) => i >= 0 && i < data.lines.length) ?? [];
+  if (picked.length > 0) {
+    const shown = picked.slice(0, limit).map((i) => data.lines[i]!);
+    return { shown, more: Math.max(0, data.lines.length - shown.length), hidden: false };
+  }
+  const shown = data.lines.slice(0, limit);
+  return { shown, more: Math.max(0, data.lines.length - shown.length), hidden: false };
 }
 
 /** Which lift line(s) to highlight on the Photo card, respecting the user's pick. */
@@ -101,7 +115,7 @@ export const looksFor = (data: CardData): CardLook[] => {
 const gridTiles = (data: CardData): TileLook[] => looksFor(data).filter((look): look is TileLook => look !== 'grid' && look !== 'sticker');
 
 /** Looks that are your photo, or have it in them, so they need one before they're worth saving. */
-export const needsPhoto = (look: CardLook) => look === 'photo' || look === 'grid';
+export const needsPhoto = (look: CardLook) => look === 'photo';
 
 /** Where the numbers sit on the photo: how far from their corner, and which size. */
 export interface StickerPlace { x: number; y: number; size: number }
@@ -148,20 +162,78 @@ function Mark({ color, size = 20, style }: { color: string; size?: number; style
   );
 }
 
+const shortFactLabel = (label: string) => (label === 'KM ON FOOT' ? 'KM' : label);
+
 /** Clean floating numbers for the bare sticker and 'clean' photo overlay. */
-function StatSticker({ data, options }: { data: CardData; options?: Pick<PhotoOptions, 'featured' | 'showStamp' | 'showBody'> }) {
-  const facts = data.facts.map((fact) => `${fact.value} ${fact.label}`).join(' · ');
+function StatSticker({ data, options, standalone = false }: { data: CardData; options?: PhotoOptions; standalone?: boolean }) {
+  const facts = data.facts.map((fact) => `${fact.value} ${shortFactLabel(fact.label)}`).join(' · ');
   const headline = headlineText(data);
   const showBody = options ? options.showBody : true;
   const showStamp = options ? options.showStamp : true;
+  const showAvatar = options ? options.showAvatar : true;
+  const showTitle = options ? options.showTitle : true;
+  const pill = standalone && Boolean(options?.darkScrim);
   const picks = options ? selectedLines(data, options.featured) : [];
+  const note = standalone && options ? resolvedNote(data, options) : null;
+  const accent = data.verdict ? verdictColor(data.verdict.tone) : colors.volt;
+
+  if (standalone) {
+    const heroSize = fitSize(46, headline.length, CARD_WIDTH - space.lg * 3);
+    return (
+      <View style={[styles.stickerCard, pill && styles.stickerPill]}>
+        {showBody && data.load ? (
+          <View style={styles.stickerBodyCenter}>
+            <BodyMap size={76} margins={0} levels={data.load} />
+          </View>
+        ) : null}
+        <View style={styles.stickerBrandRow}>
+          <Mark color={colors.volt} size={17} style={styles.shadow} />
+          {showAvatar && data.author ? <Avatar user={data.author} size={20} /> : null}
+        </View>
+        {showTitle ? (
+          <Text numberOfLines={1} style={[styles.stickerTitle, styles.shadow]}>{data.title.toUpperCase()}</Text>
+        ) : null}
+        <Text
+          numberOfLines={1}
+          style={[styles.stickerNumber, styles.stickerCenterText, styles.shadow, { fontSize: heroSize, lineHeight: Math.round(heroSize * 1.12) }]}
+        >
+          {headline}
+        </Text>
+        {facts ? (
+          <Text style={[styles.stickerFacts, styles.stickerCenterText, styles.shadow]}>{facts}</Text>
+        ) : null}
+        {picks.length > 0 ? (
+          <View style={styles.stickerLifts}>
+            {picks.slice(0, 3).map((line) => (
+              <Text key={line.name} numberOfLines={1} style={[styles.stickerLift, styles.stickerCenterText, styles.shadow]}>
+                {line.name} · {line.value}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+        {showStamp && data.verdict ? (
+          <View style={[styles.stickerStampBox, { borderColor: accent }]}>
+            <Text numberOfLines={1} style={[styles.stickerStampText, { color: accent }]}>{data.verdict.stamp}</Text>
+          </View>
+        ) : showStamp && data.bests[0] ? (
+          <Text numberOfLines={1} style={[styles.stickerBest, styles.stickerCenterText, styles.shadow]}>
+            NEW BEST: {data.bests[0].toUpperCase()}
+          </Text>
+        ) : null}
+        {note ? (
+          <Text numberOfLines={2} style={[styles.stickerNote, styles.stickerCenterText, styles.shadow]}>{note}</Text>
+        ) : null}
+      </View>
+    );
+  }
+
   return (
     <View style={styles.sticker}>
       {showBody && data.load ? <View style={styles.stickerBody}><BodyMap size={54} margins={0} levels={data.load} /></View> : null}
       <Mark color={colors.volt} size={17} style={styles.shadow} />
       <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.stickerNumber, styles.shadow, { fontSize: fitSize(36, headline.length, 190) }]}>{headline}</Text>
-      {facts ? <Text numberOfLines={1} style={[styles.stickerFacts, styles.shadow]}>{facts}</Text> : null}
-      {picks.slice(0, 2).map((line) => (
+      {facts ? <Text style={[styles.stickerFacts, styles.shadow]}>{facts}</Text> : null}
+      {picks.slice(0, 3).map((line) => (
         <Text key={line.name} numberOfLines={1} style={[styles.stickerLift, styles.shadow]}>{line.name} · {line.value}</Text>
       ))}
       {showStamp && data.verdict ? (
@@ -647,23 +719,24 @@ function PhotoLook({ data, photo, photoTransform, photoOptions, onPick, onPhotoT
 }
 
 /** Dedicated Run & Walk card in Sandbag brand colors: track oval for runs, winding trail for walks. */
-function PaceLook({ data }: { data: CardData }) {
+function PaceLook({ data, options }: { data: CardData; options: PhotoOptions }) {
   const walk = data.activity === 'walk';
   const km = data.distanceKm ?? 0;
   const ratio = Math.max(0.18, Math.min(1, km / (walk ? 8 : 10)));
   const laps = km > 0 ? Math.round((km / 0.4) * 10) / 10 : 0;
+  const note = resolvedNote(data, options);
   return (
     <View style={[styles.card, styles.paceCard]}>
       <View style={styles.topRow}>
         <Mark color={colors.volt} />
         <View style={styles.authorMeta}>
-          {data.author ? <Avatar user={data.author} size={22} /> : null}
+          {options.showAvatar && data.author ? <Avatar user={data.author} size={22} /> : null}
           <Text style={styles.bodyDate}>{formatDate(data.date).toUpperCase()}</Text>
         </View>
       </View>
       <View style={styles.paceHeader}>
         <Text style={styles.paceKind}>{walk ? 'ON FOOT · WALK' : 'TRACK · RUN'}</Text>
-        {data.verdict ? (
+        {options.showStamp && data.verdict ? (
           <View style={[styles.verdictBadge, { borderColor: colors.volt }]}>
             <Text numberOfLines={1} style={[styles.verdictBadgeText, { color: colors.volt }]}>{data.verdict.stamp}</Text>
           </View>
@@ -699,7 +772,7 @@ function PaceLook({ data }: { data: CardData }) {
         </Text>
       </View>
 
-      {data.verdict ? <Text numberOfLines={2} style={styles.bodyNote}>{data.verdict.note}</Text> : null}
+      {note ? <Text numberOfLines={2} style={styles.bodyNote}>{note}</Text> : null}
 
       <View style={styles.paceStats}>
         {data.facts.map((stat) => (
@@ -714,9 +787,10 @@ function PaceLook({ data }: { data: CardData }) {
 }
 
 /** Authentic 4-pin race/walk bib in pure Sandbag volt + paper + dark ink. */
-function BibLook({ data }: { data: CardData }) {
+function BibLook({ data, options }: { data: CardData; options: PhotoOptions }) {
   const walk = data.activity === 'walk';
   const pin = <View style={styles.bibPin} />;
+  const note = resolvedNote(data, options);
   return (
     <View style={[styles.card, styles.bibCard]}>
       <View style={styles.bibHeader}>
@@ -735,17 +809,17 @@ function BibLook({ data }: { data: CardData }) {
           </Text>
           <Text style={styles.bibUnit}>{data.headline.label}</Text>
         </View>
-        {data.verdict ? (
+        {options.showStamp && data.verdict ? (
           <View style={styles.bibStamp}>
             <Text numberOfLines={1} style={styles.bibStampText}>{data.verdict.stamp}</Text>
           </View>
         ) : null}
         <View style={styles.bibRule} />
         <View style={styles.bibRunner}>
-          {data.author ? <Avatar user={data.author} size={30} /> : null}
+          {options.showAvatar && data.author ? <Avatar user={data.author} size={30} /> : null}
           <View style={styles.flex}>
             <Text numberOfLines={1} style={styles.bibName}>{(data.author?.displayName ?? 'FINISHER').toUpperCase()}</Text>
-            <Text numberOfLines={1} style={styles.bibNote}>{data.verdict?.note ?? data.quip ?? ''}</Text>
+            {note ? <Text numberOfLines={1} style={styles.bibNote}>{note}</Text> : null}
           </View>
         </View>
         <View style={styles.bibSplits}>
@@ -770,26 +844,29 @@ const PODIUM_SLOTS = [1, 0, 2];
 const PODIUM_BAR_H = [110, 80, 56];
 
 /** Shareable Crew Podium & Rankings card in pure Sandbag brand colors. */
-function PodiumLook({ data }: { data: CardData }) {
+function PodiumLook({ data, options }: { data: CardData; options: PhotoOptions }) {
   const { rows, myId } = data.rankings!;
   const order = rows[1]?.rank === 1 ? [0, 1, 2] : PODIUM_SLOTS;
   const rest = rows.slice(3, 7);
   const accent = data.verdict ? verdictColor(data.verdict.tone) : colors.volt;
   const titleSize = fitSize(28, data.title.length, CARD_WIDTH - space.lg * 2);
+  const note = resolvedNote(data, options);
   return (
     <View style={[styles.card, styles.bodyCard]}>
       <View style={styles.topRow}>
         <Mark color={colors.volt} />
         <Text style={styles.bodyDate}>{formatDate(data.date).toUpperCase()}</Text>
       </View>
-      <Text
-        numberOfLines={2}
-        adjustsFontSizeToFit
-        style={[styles.podTitle, { fontSize: titleSize, lineHeight: Math.round(titleSize * 1.15) }]}
-      >
-        {data.title.toUpperCase()}
-      </Text>
-      {data.verdict ? (
+      {options.showTitle ? (
+        <Text
+          numberOfLines={2}
+          adjustsFontSizeToFit
+          style={[styles.podTitle, { fontSize: titleSize, lineHeight: Math.round(titleSize * 1.15) }]}
+        >
+          {data.title.toUpperCase()}
+        </Text>
+      ) : null}
+      {options.showStamp && data.verdict ? (
         <View style={[styles.verdictBadge, { borderColor: accent }]}>
           <Text numberOfLines={1} style={[styles.verdictBadgeText, { color: accent }]}>{data.verdict.stamp}</Text>
         </View>
@@ -831,7 +908,7 @@ function PodiumLook({ data }: { data: CardData }) {
           })}
         </View>
       ) : null}
-      {data.verdict ? <Text numberOfLines={2} style={styles.bodyNote}>{data.verdict.note}</Text> : null}
+      {note ? <Text numberOfLines={2} style={styles.bodyNote}>{note}</Text> : null}
     </View>
   );
 }
@@ -965,8 +1042,15 @@ function PhotoCalendarOverlay({ data, options, place, onPlace }: {
         <View style={styles.photoCalWrap}>
           <View style={styles.photoCalPanel}>
             {options.showTitle || (options.showStamp && data.verdict) ? (
-              <View style={styles.topRow}>
-                <Text numberOfLines={1} style={styles.photoCalTitle}>{options.showTitle ? data.title.toUpperCase() : ''}</Text>
+              <View style={styles.photoCalHeader}>
+                {options.showTitle ? (
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.photoCalTitle, { fontSize: fitSize(18, data.title.length, CARD_WIDTH - space.lg * 2 - space.md * 2) }]}
+                  >
+                    {data.title.toUpperCase()}
+                  </Text>
+                ) : null}
                 {options.showStamp && data.verdict ? (
                   <View style={[styles.posterStamp, { borderColor: accent }]}>
                     <Text numberOfLines={1} style={[styles.posterStampText, { color: accent }]}>{data.verdict.stamp}</Text>
@@ -996,6 +1080,7 @@ function CalendarLook({ data, options }: { data: CardData; options: PhotoOptions
   const note = resolvedNote(data, options);
   const showHeaderRow = options.showTitle || (options.showStamp && Boolean(data.verdict));
   const stats = [data.headline, ...data.facts.slice(0, 2)];
+  const titleSize = fitSize(28, data.title.length, CARD_WIDTH - space.lg * 2);
   return (
     <View style={[styles.card, styles.calCard]}>
       <View style={styles.topRow}>
@@ -1008,8 +1093,10 @@ function CalendarLook({ data, options }: { data: CardData; options: PhotoOptions
       {showHeaderRow ? (
         <View style={styles.calHeaderRow}>
           {options.showTitle ? (
-            <Text numberOfLines={1} adjustsFontSizeToFit style={styles.calTitle}>{data.title.toUpperCase()}</Text>
-          ) : <View style={styles.flex} />}
+            <Text numberOfLines={1} style={[styles.calTitle, { fontSize: titleSize, lineHeight: Math.round(titleSize * 1.15) }]}>
+              {data.title.toUpperCase()}
+            </Text>
+          ) : null}
           {options.showStamp && data.verdict ? (
             <View style={[styles.calStamp, { borderColor: accent }]}>
               <Text numberOfLines={1} style={[styles.calStampText, { color: accent }]}>{data.verdict.stamp}</Text>
@@ -1029,57 +1116,78 @@ function CalendarLook({ data, options }: { data: CardData; options: PhotoOptions
 }
 
 /** The muscles worked, lit up: nobody else's session looks quite like this one. */
-function BodyLook({ data }: { data: CardData }) {
+function BodyLook({ data, options }: { data: CardData; options: PhotoOptions }) {
   const accent = data.verdict ? verdictColor(data.verdict.tone) : colors.volt;
+  const note = resolvedNote(data, options);
+  const allStats = [data.headline, ...data.facts];
   return (
     <View style={[styles.card, styles.bodyCard]}>
       <View style={styles.topRow}>
         <Mark color={colors.volt} />
         <View style={styles.authorMeta}>
-          {data.author ? <Avatar user={data.author} size={22} /> : null}
+          {options.showAvatar && data.author ? <Avatar user={data.author} size={22} /> : null}
           <Text style={styles.bodyDate}>{formatDate(data.date).toUpperCase()}</Text>
         </View>
       </View>
-      <Text numberOfLines={2} style={styles.bodyTitle}>{data.title.toUpperCase()}</Text>
-      {data.verdict ? (
+      {options.showTitle ? <Text numberOfLines={2} style={styles.bodyTitle}>{data.title.toUpperCase()}</Text> : null}
+      {options.showStamp && data.verdict ? (
         <View style={[styles.verdictBadge, { borderColor: accent }]}>
           <Text numberOfLines={1} style={[styles.verdictBadgeText, { color: accent }]}>{data.verdict.stamp}</Text>
         </View>
       ) : null}
       <View style={styles.bodyArt}><BodyMap size={108} margins={0} levels={data.load ?? {}} /></View>
-      {data.verdict ? <Text numberOfLines={2} style={styles.bodyNote}>{data.verdict.note}</Text> : null}
-      {!data.verdict && data.bests.length ? <Text numberOfLines={1} style={styles.bodyBest}>NEW BEST: {data.bests.join(', ').toUpperCase()}</Text> : null}
-      <View style={styles.stats}>
-        {[data.headline, ...data.facts].map((stat) => <Stat key={stat.label} stat={stat} ink={colors.ink} soft={colors.ink3} />)}
-      </View>
+      {note ? <Text numberOfLines={2} style={styles.bodyNote}>{note}</Text> : null}
+      {!note && data.bests.length ? <Text numberOfLines={1} style={styles.bodyBest}>NEW BEST: {data.bests.join(', ').toUpperCase()}</Text> : null}
+      {allStats.length > 3 ? (
+        <View style={styles.bodyStatsStack}>
+          <Stat stat={data.headline} ink={colors.volt} soft={colors.ink3} />
+          <View style={styles.bodySubStats}>
+            {data.facts.slice(0, 3).map((stat) => <Stat key={stat.label} stat={stat} ink={colors.ink} soft={colors.ink3} />)}
+          </View>
+        </View>
+      ) : (
+        <View style={styles.calStats}>
+          {allStats.map((stat, idx) => <Stat key={stat.label} stat={stat} ink={idx === 0 ? colors.volt : colors.ink} soft={colors.ink3} />)}
+        </View>
+      )}
     </View>
   );
 }
 
 /** All type, all volt. The number is the picture. */
-function VoltLook({ data }: { data: CardData }) {
+function VoltLook({ data, options }: { data: CardData; options: PhotoOptions }) {
   const isFoot = Boolean(data.activity);
-  const rows = data.lines.length ? data.lines : [];
-  const shown = rows.slice(0, 5);
+  const { shown, more, hidden } = listedLines(data, options, 5);
+  const note = options.showNote ? (options.customNote.trim() || data.quip || data.verdict?.note || null) : null;
   return (
     <View style={[styles.card, styles.voltCard]}>
       <View style={styles.topRow}>
         <Mark color={colors.voltInk} />
         <View style={styles.authorMeta}>
-          {data.author ? <Avatar user={data.author} size={22} /> : null}
+          {options.showAvatar && data.author ? <Avatar user={data.author} size={22} /> : null}
           <Text style={styles.voltSmall}>{formatDate(data.date).toUpperCase()}</Text>
         </View>
       </View>
       <View style={styles.voltMiddle}>
-        {data.verdict ? (
+        {options.showStamp && data.verdict ? (
           <View style={styles.voltStamp}>
             <Text numberOfLines={1} style={styles.voltStampText}>{data.verdict.stamp}</Text>
           </View>
         ) : null}
         <Text numberOfLines={1} style={[styles.voltNumber, { fontSize: fitSize(68, data.headline.value.length, CARD_WIDTH - space.lg * 2) }]}>{data.headline.value}</Text>
         <Text style={styles.voltUnit}>{data.headline.label}</Text>
-        {data.quip || data.verdict?.note ? <Text numberOfLines={2} style={styles.voltLine}>{data.quip ?? data.verdict?.note}</Text> : null}
+        {note ? <Text numberOfLines={2} style={styles.voltLine}>{note}</Text> : null}
       </View>
+      {!isFoot && data.facts.length > 0 ? (
+        <View style={styles.voltFactsRow}>
+          {data.facts.slice(0, 3).map((fact) => (
+            <View key={fact.label}>
+              <Text style={styles.voltFactVal}>{fact.value}</Text>
+              <Text style={styles.voltSmall}>{fact.label}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
       {isFoot ? (
         <View style={styles.voltSplitGrid}>
           {data.facts.map((fact) => (
@@ -1089,55 +1197,58 @@ function VoltLook({ data }: { data: CardData }) {
             </View>
           ))}
         </View>
-      ) : (
+      ) : !hidden || options.showTitle ? (
         <View style={styles.voltLines}>
-          <Text numberOfLines={1} style={styles.voltTitle}>{data.title.toUpperCase()}</Text>
+          {options.showTitle ? <Text numberOfLines={1} style={styles.voltTitle}>{data.title.toUpperCase()}</Text> : null}
           {shown.map((line) => (
             <View key={line.name} style={styles.row}>
               <Text numberOfLines={1} style={styles.voltLineName}>{line.name}</Text>
               <Text style={styles.voltLineValue}>{line.value}</Text>
             </View>
           ))}
-          {rows.length > shown.length ? <Text style={styles.voltSmall}>AND {rows.length - shown.length} MORE</Text> : null}
+          {more > 0 ? <Text style={styles.voltSmall}>AND {more} MORE</Text> : null}
         </View>
-      )}
+      ) : null}
     </View>
   );
 }
 
-function Barcode({ seed }: { seed: string }) {
-  const bars = Array.from({ length: 34 }, (_, at) => ((seed.charCodeAt(at % seed.length) + at) % 3) + 1);
+function Barcode({ seed, compact = false }: { seed: string; compact?: boolean }) {
+  const count = compact ? 22 : 34;
+  const height = compact ? 16 : 24;
+  const bars = Array.from({ length: count }, (_, at) => ((seed.charCodeAt(at % seed.length) + at) % 3) + 1);
   return (
     <View style={styles.barcode}>
-      {bars.map((width, at) => <View key={at} style={{ width, height: 24, marginRight: 1 + (at % 2), backgroundColor: colors.paperInk }} />)}
+      {bars.map((width, at) => <View key={at} style={{ width, height, marginRight: 1 + (at % 2), backgroundColor: colors.paperInk }} />)}
     </View>
   );
 }
 
 /** Proof of purchase. The joke only works because every number on it is true. */
-function ReceiptLook({ data, seed }: { data: CardData; seed: string }) {
-  const shown = data.lines.slice(0, 5);
+function ReceiptLook({ data, seed, options }: { data: CardData; seed: string; options: PhotoOptions }) {
+  const { shown, more, hidden } = listedLines(data, options, 5);
   const extras = (data.receiptExtras ?? []).slice(0, 2);
   const teeth = Array.from({ length: 19 }, (_, at) => `L${(at + 0.5) * 16} 10L${(at + 1) * 16} 0`).join('');
   const total = headlineText(data);
+  const footer = options.showNote ? (options.customNote.trim().toUpperCase() || data.receiptFooter || 'THANK YOU FOR NOT SANDBAGGING.') : null;
   return (
     <View style={styles.flex}>
       <View style={styles.receipt}>
         <View style={styles.receiptMark}><Mark color={colors.paperInk} size={30} /></View>
         <View style={styles.receiptSubRow}>
-          {data.author ? <Avatar user={data.author} size={18} /> : null}
+          {options.showAvatar && data.author ? <Avatar user={data.author} size={18} /> : null}
           <Text style={styles.receiptSmall}>
-            {data.author ? `${data.author.displayName.toUpperCase()} · ` : ''}{formatDate(data.date).toUpperCase()}
+            {options.showAvatar && data.author ? `${data.author.displayName.toUpperCase()} · ` : ''}{formatDate(data.date).toUpperCase()}
           </Text>
         </View>
-        {data.verdict ? (
+        {options.showStamp && data.verdict ? (
           <View style={styles.receiptStamp}>
             <Text numberOfLines={1} style={styles.receiptStampText}>{data.verdict.stamp}</Text>
           </View>
         ) : null}
         <View style={styles.rule} />
-        <Text numberOfLines={1} style={styles.receiptTitle}>{data.title.toUpperCase()}</Text>
-        {shown.length ? shown.map((line) => (
+        {options.showTitle ? <Text numberOfLines={1} style={styles.receiptTitle}>{data.title.toUpperCase()}</Text> : null}
+        {hidden ? null : shown.length ? shown.map((line) => (
           <View key={line.name} style={styles.row}>
             <Text numberOfLines={1} style={styles.receiptText}>{line.name.toUpperCase()}</Text>
             <Text style={styles.receiptValue}>{line.value}</Text>
@@ -1148,9 +1259,9 @@ function ReceiptLook({ data, seed }: { data: CardData; seed: string }) {
             <Text style={styles.receiptValue}>{fact.value}</Text>
           </View>
         ))}
-        {data.lines.length > shown.length ? <Text style={styles.receiptSmall}>AND {data.lines.length - shown.length} MORE</Text> : null}
-        <View style={styles.rule} />
-        {shown.length ? data.facts.slice(0, 2).map((fact) => (
+        {more > 0 ? <Text style={styles.receiptSmall}>AND {more} MORE</Text> : null}
+        {!hidden ? <View style={styles.rule} /> : null}
+        {shown.length || hidden ? data.facts.slice(0, 2).map((fact) => (
           <View key={fact.label} style={styles.row}>
             <Text style={styles.receiptText}>{fact.label}</Text>
             <Text style={styles.receiptValue}>{fact.value}</Text>
@@ -1172,7 +1283,7 @@ function ReceiptLook({ data, seed }: { data: CardData; seed: string }) {
         </View>
         <View style={styles.receiptEnd}>
           <Barcode seed={seed} />
-          <Text numberOfLines={1} style={styles.receiptSmall}>{data.receiptFooter ?? 'THANK YOU FOR NOT SANDBAGGING.'}</Text>
+          {footer ? <Text numberOfLines={1} style={styles.receiptSmall}>{footer}</Text> : null}
         </View>
       </View>
       <Svg width={CARD_WIDTH} height={10} viewBox={`0 0 ${CARD_WIDTH} 10`}>
@@ -1211,36 +1322,161 @@ function Look({ look, data, seed, photo, photoTransform, photoOptions, place, on
       />
     );
   }
-  if (look === 'podium') return <PodiumLook data={data} />;
+  if (look === 'podium') return <PodiumLook data={data} options={photoOptions} />;
   if (look === 'calendar') return <CalendarLook data={data} options={photoOptions} />;
-  if (look === 'pace') return <PaceLook data={data} />;
-  if (look === 'bib') return <BibLook data={data} />;
-  if (look === 'body') return <BodyLook data={data} />;
-  if (look === 'volt') return <VoltLook data={data} />;
-  if (look === 'receipt') return <ReceiptLook data={data} seed={seed} />;
-  return <View style={styles.stickerAlone}><StatSticker data={data} options={photoOptions} /></View>;
+  if (look === 'pace') return <PaceLook data={data} options={photoOptions} />;
+  if (look === 'bib') return <BibLook data={data} options={photoOptions} />;
+  if (look === 'body') return <BodyLook data={data} options={photoOptions} />;
+  if (look === 'volt') return <VoltLook data={data} options={photoOptions} />;
+  if (look === 'receipt') return <ReceiptLook data={data} seed={seed} options={photoOptions} />;
+  return <View style={styles.stickerAlone}><StatSticker data={data} options={photoOptions} standalone /></View>;
 }
 
-/** All of them in one story, the way a layout post puts photos side by side. A gap left over gets the mark. */
-function GridLook({ onPickPhoto, ...props }: LookProps & { onPickPhoto: () => void }) {
-  const tiles = gridTiles(props.data);
-  const cells = Array.from({ length: GRID_TILES }, (_, at) => tiles[at] ?? null);
+/** True 2×2 Instagram-story layout grid: 4 distinct visual tiles (Photo/Muscles, Calendar/Muscles, Paper Lifts, Volt Hero) with zero repetition. */
+function GridLook({ data, seed, photo, photoOptions, onPickPhoto }: LookProps & { onPickPhoto: () => void }) {
+  const accent = data.verdict ? verdictColor(data.verdict.tone) : colors.volt;
+  const note = resolvedNote(data, photoOptions);
+  const { shown, more } = listedLines(data, photoOptions, 3);
+  const heroSize = fitSize(38, data.headline.value.length, 118);
+  const hasCalendar = Boolean(data.calendar);
+  const hasBody = Boolean(photoOptions.showBody && data.load && Object.keys(data.load).length > 0);
+  const isFoot = Boolean(data.activity);
+  const extras = (data.receiptExtras ?? []).slice(0, 2);
+  const calDays = data.calendar
+    ? new Set(data.calendar.mode === 'month' && data.calendar.month
+      ? data.calendar.dates.filter((d) => d.startsWith(data.calendar!.month!))
+      : data.calendar.dates).size
+    : 0;
+
   return (
-    <View style={[styles.card, styles.grid]}>
-      {cells.map((look, at) => (
-        <View key={look ?? at} style={[styles.tile, look !== 'receipt' && styles.tileRounded]}>
-          {look ? (
-            <View style={styles.tileInner}>
-              <Look look={look} {...props} onPickPhoto={onPickPhoto} />
+    <View style={[styles.card, styles.gridCard]}>
+      {/* Row 1: Top-Left (Photo or Muscles) + Top-Right (Calendar or Muscles/Extras) */}
+      <View style={styles.gridRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={photo ? 'Change photo' : 'Add photo'}
+          onPress={onPickPhoto}
+          style={[styles.gridTile, styles.gridDarkTile, photo && styles.gridPhotoTile]}
+        >
+          {photo ? (
+            <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          ) : hasBody ? (
+            <View style={styles.gridBodyTile}>
+              <Text style={styles.gridMiniLabel}>MUSCLES</Text>
+              <View style={styles.gridBodyCenter}>
+                <BodyMap size={56} margins={0} levels={data.load!} />
+              </View>
             </View>
           ) : (
-            <View style={styles.tileMark}>
-              <Mark color={colors.volt} />
-              <Text style={styles.bodyDate}>{formatDate(props.data.date).toUpperCase()}</Text>
+            <View style={styles.gridCenterTile}>
+              <Text style={styles.gridPlus}>+</Text>
+              <Text style={styles.gridMiniLabel}>ADD PHOTO</Text>
+            </View>
+          )}
+        </Pressable>
+
+        <View style={[styles.gridTile, styles.gridDarkTile, styles.gridCalTile]}>
+          {hasCalendar ? (
+            <View style={styles.gridCalInner}>
+              <View style={styles.gridCalHead}>
+                <Text numberOfLines={1} style={styles.gridMiniLabel}>
+                  {data.calendar!.mode === 'month' && data.calendar!.month
+                    ? formatMonth(`${data.calendar!.month}-01`).split(' ')[0]!.toUpperCase()
+                    : 'CONSISTENCY'}
+                </Text>
+                <Text style={styles.gridCalDays}>{calDays}D</Text>
+              </View>
+              <View style={styles.gridCalWrap}>
+                <CalendarGrid cal={data.calendar!} compact />
+              </View>
+            </View>
+          ) : photo && hasBody ? (
+            <View style={styles.gridBodyTile}>
+              <Text style={styles.gridMiniLabel}>MUSCLES</Text>
+              <View style={styles.gridBodyCenter}>
+                <BodyMap size={56} margins={0} levels={data.load!} />
+              </View>
+            </View>
+          ) : (
+            <View style={styles.gridFactsTile}>
+              <Text style={styles.gridMiniLabel}>{isFoot ? (data.activity === 'walk' ? 'WALK' : 'RUN') : 'STATS'}</Text>
+              <View style={styles.gridFactsList}>
+                {data.facts.slice(0, 3).map((fact) => (
+                  <View key={fact.label}>
+                    <Text style={styles.gridFactBig}>{fact.value}</Text>
+                    <Text style={styles.gridFactSub}>{shortFactLabel(fact.label)}</Text>
+                  </View>
+                ))}
+                {!data.facts.length && extras.map((extra) => (
+                  <View key={extra.label}>
+                    <Text numberOfLines={1} style={styles.gridFactBig}>{extra.value}</Text>
+                    <Text style={styles.gridFactSub}>{extra.label}</Text>
+                  </View>
+                ))}
+              </View>
             </View>
           )}
         </View>
-      ))}
+      </View>
+
+      {/* Row 2: Bottom-Left (Paper Receipt Lifts) + Bottom-Right (Volt Hero) */}
+      <View style={styles.gridRow}>
+        <View style={[styles.gridTile, styles.gridPaperTile]}>
+          <View style={styles.gridPaperTop}>
+            {photoOptions.showTitle ? (
+              <Text numberOfLines={1} style={styles.gridPaperTitle}>{data.title.toUpperCase()}</Text>
+            ) : null}
+            <View style={styles.gridPaperRule} />
+          </View>
+          <View style={styles.gridPaperList}>
+            {shown.length > 0 ? shown.map((line) => (
+              <View key={line.name} style={styles.gridPaperItem}>
+                <Text numberOfLines={1} style={styles.gridPaperName}>{line.name.toUpperCase()}</Text>
+                <Text numberOfLines={1} style={styles.gridPaperVal}>{line.value}</Text>
+              </View>
+            )) : extras.map((extra) => (
+              <View key={extra.label} style={styles.gridPaperItem}>
+                <Text numberOfLines={1} style={styles.gridPaperName}>{extra.label}</Text>
+                <Text numberOfLines={1} style={styles.gridPaperVal}>{extra.value}</Text>
+              </View>
+            ))}
+            {more > 0 ? <Text style={styles.gridPaperMore}>+{more} MORE</Text> : null}
+          </View>
+          <View style={styles.gridPaperFoot}>
+            <Barcode seed={seed} compact />
+            {note ? <Text numberOfLines={2} style={styles.gridPaperNote}>{note}</Text> : null}
+          </View>
+        </View>
+
+        <View style={[styles.gridTile, styles.gridVoltTile]}>
+          <View style={styles.gridVoltTop}>
+            <Mark color={colors.voltInk} size={13} />
+            {photoOptions.showAvatar && data.author ? <Avatar user={data.author} size={18} /> : null}
+          </View>
+          <View style={styles.gridVoltHero}>
+            <Text numberOfLines={1} style={[styles.gridVoltNum, { fontSize: heroSize, lineHeight: Math.round(heroSize * 1.05) }]}>
+              {data.headline.value}
+            </Text>
+            <Text style={styles.gridVoltLbl}>{data.headline.label}</Text>
+            {photoOptions.showStamp && data.verdict ? (
+              <View style={[styles.gridVoltStamp, data.verdict.tone === 'danger' && { borderColor: accent }]}>
+                <Text numberOfLines={1} style={styles.gridVoltStampText}>{data.verdict.stamp}</Text>
+              </View>
+            ) : null}
+          </View>
+          {data.facts.length > 0 ? (
+            <View style={styles.gridVoltFacts}>
+              {data.facts.slice(0, 3).map((fact) => (
+                <Text key={fact.label} numberOfLines={1} style={styles.gridVoltFactLine}>
+                  {fact.value} {shortFactLabel(fact.label)}
+                </Text>
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.gridVoltDate}>{formatDate(data.date).toUpperCase()}</Text>
+          )}
+        </View>
+      </View>
     </View>
   );
 }
@@ -1343,13 +1579,23 @@ const styles = StyleSheet.create({
   miniReceiptTotalText: { fontFamily: fonts.display, fontSize: 15, color: colors.paperInk },
 
   sticker: { width: STICKER_WIDTH },
+  stickerCard: { width: CARD_WIDTH - space.lg * 2, alignItems: 'center', gap: 6, paddingHorizontal: space.md, paddingVertical: space.lg },
+  stickerPill: { backgroundColor: 'rgba(10, 11, 9, 0.8)', borderRadius: 18, borderWidth: 1, borderColor: 'rgba(255, 255, 255, 0.14)' },
   stickerBody: { alignSelf: 'flex-start', marginBottom: space.xs },
+  stickerBodyCenter: { alignItems: 'center', marginBottom: 4 },
+  stickerBrandRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  stickerTitle: { fontFamily: fonts.label, fontSize: 13, letterSpacing: 1.4, color: colors.ink2 },
+  stickerCenterText: { textAlign: 'center' },
   stickerNumber: { fontFamily: fonts.display, fontSize: 40, lineHeight: 48, color: colors.onPhoto },
-  stickerFacts: { fontFamily: fonts.label, fontSize: 15, letterSpacing: 1, color: colors.onPhoto },
+  stickerFacts: { fontFamily: fonts.label, fontSize: 14, lineHeight: 19, letterSpacing: 1, color: colors.onPhoto },
+  stickerLifts: { marginTop: 2, alignItems: 'center', gap: 2 },
   stickerLift: { fontFamily: fonts.bodyStrong, fontSize: 13, color: colors.onPhoto },
+  stickerStampBox: { marginTop: 4, paddingHorizontal: 8, paddingVertical: 2, borderWidth: 1.5, borderRadius: 4 },
+  stickerStampText: { fontFamily: fonts.display, fontSize: 12, lineHeight: 15, letterSpacing: 0.6 },
+  stickerNote: { marginTop: 2, fontFamily: fonts.body, fontSize: 12, lineHeight: 16, color: colors.ink2 },
   stickerBest: { marginTop: 2, fontFamily: fonts.label, fontSize: 13, letterSpacing: 1, color: colors.volt },
   stickerSpot: { position: 'absolute', left: STICKER_MARGIN, bottom: STICKER_MARGIN, transformOrigin: 'left bottom' },
-  stickerAlone: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  stickerAlone: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.md },
 
   paceCard: { backgroundColor: colors.surface, gap: space.xs },
   paceHeader: { marginTop: space.xs, gap: space.xs },
@@ -1387,8 +1633,8 @@ const styles = StyleSheet.create({
 
   bodyCard: { backgroundColor: colors.surface, gap: space.xs },
   calCard: { backgroundColor: colors.surface, gap: space.sm },
-  calHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.xs },
-  calTitle: { flex: 1, fontFamily: fonts.display, fontSize: 30, lineHeight: 34, color: colors.ink },
+  calHeaderRow: { alignItems: 'flex-start', gap: 4 },
+  calTitle: { fontFamily: fonts.display, fontSize: 28, lineHeight: 32, color: colors.ink },
   calStamp: { paddingHorizontal: 7, paddingVertical: 2, borderWidth: 1.5, borderRadius: 4 },
   calStampText: { fontFamily: fonts.display, fontSize: 12, lineHeight: 15, letterSpacing: 0.5 },
   podTitle: { fontFamily: fonts.display, fontSize: 28, lineHeight: 32, color: colors.ink },
@@ -1423,7 +1669,8 @@ const styles = StyleSheet.create({
 
   photoCalWrap: { padding: space.md },
   photoCalPanel: { padding: space.sm, gap: 6, borderRadius: 12, backgroundColor: 'rgba(11, 12, 9, 0.82)', borderWidth: 1, borderColor: 'rgba(212, 255, 58, 0.28)' },
-  photoCalTitle: { flex: 1, fontFamily: fonts.display, fontSize: 18, lineHeight: 20, color: colors.ink },
+  photoCalHeader: { alignItems: 'flex-start', gap: 4 },
+  photoCalTitle: { fontFamily: fonts.display, fontSize: 18, lineHeight: 20, color: colors.ink },
   photoCalStats: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.xs, paddingTop: 4, borderTopWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
   photoCalStatVal: { fontFamily: fonts.display, fontSize: 18, lineHeight: 20, color: colors.volt },
   photoCalStatSub: { fontFamily: fonts.label, fontSize: 10, letterSpacing: 0.8, color: colors.ink2 },
@@ -1451,6 +1698,8 @@ const styles = StyleSheet.create({
   bodyArt: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   bodyNote: { fontFamily: fonts.bodyStrong, fontSize: 13, lineHeight: 17, color: colors.ink2 },
   bodyBest: { fontFamily: fonts.label, fontSize: 13, letterSpacing: 1, color: colors.volt },
+  bodyStatsStack: { gap: space.sm },
+  bodySubStats: { flexDirection: 'row', justifyContent: 'space-between', gap: space.sm, paddingTop: space.xs, borderTopWidth: 1, borderTopColor: colors.line },
   stats: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg, rowGap: space.xs },
 
   voltCard: { backgroundColor: colors.volt },
@@ -1461,6 +1710,8 @@ const styles = StyleSheet.create({
   voltNumber: { fontFamily: fonts.display, fontSize: 68, lineHeight: 82, color: colors.voltInk, fontVariant: ['tabular-nums'] },
   voltUnit: { fontFamily: fonts.label, fontSize: 15, letterSpacing: 2, color: colors.voltInk },
   voltLine: { marginTop: space.xs, fontFamily: fonts.bodyStrong, fontSize: 14, lineHeight: 18, color: colors.voltInk },
+  voltFactsRow: { flexDirection: 'row', justifyContent: 'space-between', gap: space.sm, paddingVertical: space.sm, borderTopWidth: 1.5, borderColor: 'rgba(10,11,9,0.28)' },
+  voltFactVal: { fontFamily: fonts.display, fontSize: 24, lineHeight: 26, color: colors.voltInk, fontVariant: ['tabular-nums'] },
   voltLines: { gap: 3, paddingTop: space.sm, borderTopWidth: 2, borderColor: colors.voltInk },
   voltSplitGrid: { flexDirection: 'row', gap: space.md, paddingTop: space.md, borderTopWidth: 2, borderColor: colors.voltInk },
   voltSplitVal: { fontFamily: fonts.display, fontSize: 34, lineHeight: 38, color: colors.voltInk, fontVariant: ['tabular-nums'] },
@@ -1468,6 +1719,46 @@ const styles = StyleSheet.create({
   voltLineName: { flex: 1, fontFamily: fonts.bodyStrong, fontSize: 14, color: colors.voltInk },
   voltLineValue: { fontFamily: fonts.bodyStrong, fontSize: 14, color: colors.voltInk, fontVariant: ['tabular-nums'] },
 
+  gridCard: { padding: GRID_GAP, gap: GRID_GAP, backgroundColor: colors.bg },
+  gridRow: { flex: 1, flexDirection: 'row', gap: GRID_GAP },
+  gridTile: { flex: 1, borderRadius: 12, overflow: 'hidden', padding: 10 },
+  gridDarkTile: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line },
+  gridPhotoTile: { padding: 0 },
+  gridCenterTile: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6 },
+  gridBodyTile: { flex: 1, justifyContent: 'space-between' },
+  gridBodyCenter: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  gridPlus: { fontFamily: fonts.display, fontSize: 30, lineHeight: 32, color: colors.volt },
+  gridMiniLabel: { fontFamily: fonts.label, fontSize: 10, letterSpacing: 1.2, color: colors.ink3 },
+  gridCalTile: { paddingHorizontal: 7 },
+  gridCalInner: { flex: 1, justifyContent: 'space-between' },
+  gridCalHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 3 },
+  gridCalDays: { fontFamily: fonts.display, fontSize: 12, lineHeight: 14, color: colors.volt },
+  gridCalWrap: { flex: 1, justifyContent: 'center' },
+  gridFactsTile: { flex: 1, justifyContent: 'space-between' },
+  gridFactsList: { flex: 1, justifyContent: 'center', gap: 6 },
+  gridFactBig: { fontFamily: fonts.display, fontSize: 22, lineHeight: 24, color: colors.ink, fontVariant: ['tabular-nums'] },
+  gridFactSub: { fontFamily: fonts.label, fontSize: 9, letterSpacing: 1, color: colors.ink3 },
+  gridPaperTile: { backgroundColor: colors.paper, justifyContent: 'space-between', gap: 6 },
+  gridPaperTop: { gap: 4 },
+  gridPaperTitle: { fontFamily: fonts.display, fontSize: 14, lineHeight: 16, color: colors.paperInk },
+  gridPaperRule: { borderTopWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(18,19,15,0.28)' },
+  gridPaperList: { flex: 1, justifyContent: 'center', gap: 6 },
+  gridPaperItem: { gap: 1 },
+  gridPaperName: { fontFamily: fonts.bodyStrong, fontSize: 10, lineHeight: 12, color: colors.paperInk },
+  gridPaperVal: { fontFamily: fonts.label, fontSize: 10, lineHeight: 12, letterSpacing: 0.4, color: colors.paperInk, opacity: 0.72, fontVariant: ['tabular-nums'] },
+  gridPaperMore: { fontFamily: fonts.label, fontSize: 9, letterSpacing: 0.8, color: colors.paperInk, opacity: 0.55 },
+  gridPaperFoot: { alignItems: 'center', gap: 4, paddingTop: 6, borderTopWidth: 1, borderStyle: 'dashed', borderColor: 'rgba(18,19,15,0.28)' },
+  gridPaperNote: { fontFamily: fonts.body, fontSize: 9, lineHeight: 12, color: colors.paperInk, textAlign: 'center' },
+  gridVoltTile: { backgroundColor: colors.volt, justifyContent: 'space-between' },
+  gridVoltTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  gridVoltHero: { gap: 2 },
+  gridVoltNum: { fontFamily: fonts.display, color: colors.voltInk, fontVariant: ['tabular-nums'] },
+  gridVoltLbl: { fontFamily: fonts.label, fontSize: 10, letterSpacing: 1.2, color: colors.voltInk },
+  gridVoltStamp: { alignSelf: 'flex-start', marginTop: 4, paddingHorizontal: 5, paddingVertical: 1.5, borderWidth: 1.5, borderColor: colors.voltInk, borderRadius: 3 },
+  gridVoltStampText: { fontFamily: fonts.display, fontSize: 9, lineHeight: 11, letterSpacing: 0.4, color: colors.voltInk },
+  gridVoltFacts: { gap: 1, paddingTop: 6, borderTopWidth: 1, borderColor: 'rgba(10,11,9,0.25)' },
+  gridVoltFactLine: { fontFamily: fonts.label, fontSize: 10, letterSpacing: 0.8, color: colors.voltInk },
+  gridVoltDate: { fontFamily: fonts.label, fontSize: 10, letterSpacing: 1, color: colors.voltInk },
   grid: { flexDirection: 'row', flexWrap: 'wrap', alignContent: 'center', gap: GRID_GAP, padding: GRID_GAP },
   tile: { width: CARD_WIDTH * TILE_SCALE, height: CARD_HEIGHT * TILE_SCALE, overflow: 'hidden' },
   tileRounded: { borderRadius: 6 },
