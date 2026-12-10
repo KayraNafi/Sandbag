@@ -19,12 +19,13 @@ const STEP = CARD_WIDTH + CARD_GAP;
 type PhotoTool = 'style' | 'lift' | 'show' | 'line' | 'photo';
 
 /** Swipe through the ways to show it off, then save or share the one you like. */
-export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly = false, onPost }: {
+export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly = false, keyboardOpen = false, onPost }: {
   data: CardData;
   seed: string;
   initialLook?: CardLook;
   allowedLooks?: CardLook[];
   calendarOnly?: boolean;
+  keyboardOpen?: boolean;
   onPost?: (look: CardLook) => void;
 }) {
   const baseLooks = looksFor(data);
@@ -35,6 +36,8 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
   const defaultAt = Math.max(0, looks.findIndex((item) => !needsPhoto(item)));
   const startAt = initialLook && looks.includes(initialLook) ? looks.indexOf(initialLook) : defaultAt;
   const cards = useRef<(ComponentRef<typeof View> | null)[]>([]);
+  const pageScroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const lastPageHeight = useRef(0);
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const didInit = useRef(false);
   // Prevents intermediate scroll frames after tapping a tab from fighting setLookAt.
@@ -91,6 +94,12 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
   useEffect(() => () => {
     if (lockTimer.current) clearTimeout(lockTimer.current);
   }, []);
+
+  useEffect(() => {
+    if (!keyboardOpen) return;
+    const frame = requestAnimationFrame(() => pageScroller.current?.scrollToEnd({ animated: true }));
+    return () => cancelAnimationFrame(frame);
+  }, [keyboardOpen]);
 
   const show = (at: number) => {
     feel.tap();
@@ -206,7 +215,20 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
 
   return (
     <View style={styles.flex}>
-      <ScrollView showsVerticalScrollIndicator={false} style={styles.flex}>
+      <ScrollView
+        ref={pageScroller}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.pageContent}
+        onLayout={(event) => {
+          const height = event.nativeEvent.layout.height;
+          if (keyboardOpen && height < lastPageHeight.current) {
+            pageScroller.current?.scrollToEnd({ animated: true });
+          }
+          lastPageHeight.current = height;
+        }}
+        style={styles.flex}
+      >
         {looks.length > 1 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs} style={styles.tabsWrap}>
             {looks.map((name, at) => (
@@ -409,8 +431,10 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
                     <TextInput
                       accessibilityLabel="Custom line on card"
                       maxLength={90}
+                      returnKeyType="done"
                       value={customNote}
                       onChangeText={setCustomNote}
+                      onFocus={() => pageScroller.current?.scrollToEnd({ animated: true })}
                       placeholder={look === 'receipt' ? (data.receiptFooter ?? 'Type your own line…') : (data.verdict?.note ?? data.quip ?? 'Type your own line…')}
                       placeholderTextColor={colors.ink3}
                       style={styles.noteInput}
@@ -469,37 +493,40 @@ export function CardMaker({ data, seed, initialLook, allowedLooks, calendarOnly 
         {look === 'sticker' ? <Text style={styles.hint}>See-through, so it goes on top of any photo or story.</Text> : null}
       </ScrollView>
 
-      <View style={styles.footerRow}>
-        {needsPhoto(look) && !photo ? (
-          <View style={styles.flex}><Button title="Choose photo" onPress={() => void pickPhoto()} /></View>
-        ) : (
-          <>
-            <View style={styles.flex}>
-              <Button title="Share" busy={sharing} onPress={() => void share()} />
-            </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Save picture"
-              disabled={saving || sharing}
-              onPress={() => void save()}
-              style={({ pressed }) => [styles.saveIconBtn, pressed && styles.pressed, (saving || sharing) && styles.off]}
-            >
-              <Icon name="download" size={22} color={colors.ink} />
-            </Pressable>
-            {onPost ? (
+      {!keyboardOpen ? (
+        <View style={styles.footerRow}>
+          {needsPhoto(look) && !photo ? (
+            <View style={styles.flex}><Button title="Choose photo" onPress={() => void pickPhoto()} /></View>
+          ) : (
+            <>
               <View style={styles.flex}>
-                <Button title="Post to Crew" variant="ghost" onPress={() => onPost(look)} />
+                <Button title="Share" busy={sharing} onPress={() => void share()} />
               </View>
-            ) : null}
-          </>
-        )}
-      </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Save picture"
+                disabled={saving || sharing}
+                onPress={() => void save()}
+                style={({ pressed }) => [styles.saveIconBtn, pressed && styles.pressed, (saving || sharing) && styles.off]}
+              >
+                <Icon name="download" size={22} color={colors.ink} />
+              </Pressable>
+              {onPost ? (
+                <View style={styles.flex}>
+                  <Button title="Post to Crew" variant="ghost" onPress={() => onPost(look)} />
+                </View>
+              ) : null}
+            </>
+          )}
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  pageContent: { paddingBottom: space.xs },
   tabsWrap: { flexGrow: 0, marginTop: space.xs },
   tabs: { gap: space.xs, paddingVertical: 2 },
   tab: { paddingHorizontal: space.md, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface },

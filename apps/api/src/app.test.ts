@@ -249,7 +249,8 @@ describe('runs', () => {
     await sync(founder.token, 0, [], [ran('r1', 10, 50)]);
     const { body: post } = await call<PostView>('POST', '/posts', founder.token, { id: randomUUID(), kind: 'run', runId: 'r1', caption: '', recipientIds: [] });
     expect((await call('PUT', `/posts/${post.id}/reaction`, friend.token, { emoji: '🍑' })).status).toBe(204);
-    expect((await call('PUT', `/posts/${post.id}/reaction`, friend.token, { emoji: '🍕' })).status).toBe(400);
+    expect((await call('PUT', `/posts/${post.id}/reaction`, friend.token, { emoji: '🍕' })).status).toBe(204);
+    expect((await call('PUT', `/posts/${post.id}/reaction`, friend.token, { emoji: 'not-emoji' })).status).toBe(400);
     expect((await call('POST', `/posts/${post.id}/replies`, friend.token, { text: 'Fast' })).status).toBe(201);
     expect((await call('POST', `/posts/${post.id}/calls`, friend.token, { exercise: 'Run', line: 'Downhill' })).status).toBe(400);
     expect((await call('POST', `/posts/${post.id}/save`, friend.token)).status).toBe(400);

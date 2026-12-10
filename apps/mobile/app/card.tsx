@@ -8,7 +8,7 @@ import { api } from '@/api/client';
 import { useSession } from '@/auth/session';
 import { CardMaker } from '@/components/CardMaker';
 import { CARD_LOOKS, type CardLook } from '@/components/ShareCard';
-import { Chip, Loading, Row } from '@/components/ui';
+import { Chip, Loading, Row, useKeyboardHeight } from '@/components/ui';
 import { useData } from '@/data/store';
 import { workoutCallVerdicts } from '@/domain/calls';
 import { postCardData, rankingsCard, runCard, streakOn, weekCard, workoutCard, wrappedCard, type CardData } from '@/domain/card';
@@ -91,6 +91,7 @@ export default function CardScreen() {
   const { look, week, month, rankings, only } = useLocalSearchParams<{ look?: string; week?: string; month?: string; rankings?: string; only?: string }>();
   const card = useCard();
   const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardHeight(insets.bottom);
   if (!card) return null;
   if (card.loading) {
     return (
@@ -106,7 +107,7 @@ export default function CardScreen() {
   const calendarOnly = only === 'calendar';
 
   return (
-    <View style={[styles.host, { paddingBottom: insets.bottom + space.md }]}>
+    <View style={[styles.host, { paddingBottom: keyboard ? keyboard + space.sm : insets.bottom + space.md }]}>
       {week && !calendarOnly ? (
         <Row style={styles.periodRow}>
           <Chip title="This week" active={mondayOf(week) === thisMonday} onPress={() => router.setParams({ week: thisMonday })} />
@@ -125,6 +126,7 @@ export default function CardScreen() {
         initialLook={isCardLook(look) ? look : undefined}
         allowedLooks={calendarOnly ? ['calendar', 'photo'] : undefined}
         calendarOnly={calendarOnly}
+        keyboardOpen={keyboard > 0}
         onPost={card.shareRoute ? (chosen) => router.push(card.shareRoute!(chosen)) : undefined}
       />
     </View>
