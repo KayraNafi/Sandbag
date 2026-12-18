@@ -14,5 +14,12 @@
     "typescript": "~7.0.2",
     "vitest": "^5.0.5"
   },
-  "license": "AGPL-3.0-only"
+  "license": "AGPL-3.0-only",
+  "overrides": {
+    "css-what": "^8.1.0",
+    "minimatch@>=7 <11.0.8": "^11.0.18",
+    "@esbuild-kit/core-utils": {
+      "esbuild": ">=0.25.0"
+    }
+  }
 }
