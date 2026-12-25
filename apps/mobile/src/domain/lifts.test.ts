@@ -6,7 +6,7 @@ const names = (input: Partial<Parameters<typeof liftChoices>[0]>) => liftChoices
 
 describe('the lift picker', () => {
   it('offers your name for a lift you already log, first', () => {
-    expect(names({ query: 'calf', known: ['Calf Raises'] })).toEqual(['Calf Raises', 'Seated calf raise']);
+    expect(names({ query: 'calf', known: ['Calf Raises'] })).toEqual(['Calf Raises', 'Seated calf raise', 'Leg press calf raise']);
   });
 
   it('offers your own lifts when they match what you type', () => {
@@ -15,7 +15,7 @@ describe('the lift picker', () => {
   });
 
   it('leaves out what is already in the workout', () => {
-    expect(names({ query: 'calf', known: ['Calf Raises'], exclude: ['calf raises'] })).toEqual(['Seated calf raise']);
+    expect(names({ query: 'calf', known: ['Calf Raises'], exclude: ['calf raises'] })).toEqual(['Seated calf raise', 'Leg press calf raise']);
   });
 
   it('puts a muscle’s own lifts before the ones that only help it', () => {
